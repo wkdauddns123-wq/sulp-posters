@@ -26,6 +26,7 @@ FIRST, LAST = 1, 30          # 월드가 아는 번호 (주소가 월드에 박�
 WANTED = 99                  # '포스터 모집 중' — 늘 맨 끝, 끄지 않는다
 MAX_BYTES = 20 * 1024 * 1024
 MAX_SIDE = 8192
+MAX_RATIO = 6                # 이보다 길쭉하면 판을 덮는 바탕을 만들 때 그림이 터무니없이 커진다
 EXT_OF = {'PNG': 'png', 'JPEG': 'jpg', 'WEBP': 'webp'}      # 받는 형식
 FILE_RE = re.compile(r'^(\d{1,2})\.(png|jpg|jpeg|webp)$', re.I)
 
@@ -120,12 +121,19 @@ def open_checked(data):
         im = Image.open(io.BytesIO(data), formats=list(EXT_OF))      # 여기서는 머리말만 읽는다
         if max(im.size) > MAX_SIDE:
             raise BadImage('%d px 를 넘음' % MAX_SIDE)
+        if max(im.size) > MAX_RATIO * min(im.size):
+            raise BadImage('너무 길쭉한 그림')
         im.load()
     except BadImage:
         raise
     except Exception:
         raise BadImage('PNG · JPG · WebP 로 열리지 않음')
     return im
+
+
+def kind_of(im):
+    """그림 형식. 휴대폰 사진에 흔한 겹그림 JPG (MPO) 도 JPEG 로 본다 — 숨은 정보를 지울 때 첫 그림만 남는다"""
+    return 'JPEG' if im.format == 'MPO' else im.format
 
 
 # ── 숨은 정보 지우기 (화소는 그대로) ───────────────────────────
@@ -231,7 +239,7 @@ def clean(data):
     keep_icc = bool(icc) and not is_srgb(icc)
     o = _orientation(im)
     exif = b'' if o == 1 else b'II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0' + struct.pack('<HHI', o, 0, 0)
-    fn = {'PNG': _clean_png, 'WEBP': _clean_webp, 'JPEG': _clean_jpeg}[im.format]
+    fn = {'PNG': _clean_png, 'WEBP': _clean_webp, 'JPEG': _clean_jpeg}[kind_of(im)]
     try:
         new = fn(data, keep_icc, exif)
         im2 = open_checked(new)

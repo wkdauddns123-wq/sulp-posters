@@ -12,6 +12,7 @@
 #   한 일은 그 글에 답으로 알린다 (_answers.json 에 적어 두면 저장소에 올라간 뒤 answer.py 가 단다).
 #   토큰이나 채널이 없으면 '아직 안 켬', 사람 목록이 비면 아무것도 안 한다.
 # 기록 (깃허브 액션 로그) 과 state/ 는 누구나 볼 수 있으므로 글 내용 · 제목 · 토큰 · 사람 번호 · 그림 주소는 남기지 않는다 (글 번호만).
+import copy
 import io
 import json
 import os
@@ -23,8 +24,9 @@ import urllib.parse
 from PIL import Image
 
 from common import (BadImage, EXT_OF, FIRST, LAST, MAX_BYTES, MAX_SIDE, PAGES, POSTERS, ROOT, STATE, WANTED, WORLD, add_poster, clean,
-                    files_of, load_posters, ok_number, open_checked, read, save_posters, warn, write)
+                    files_of, kind_of, load_posters, ok_number, open_checked, read, save_posters, warn, write)
 import applications
+from build import SIZE, flat_rgb, make_board
 from discord_api import fetch, from_env
 
 IMAGE_HOSTS = {'cdn.discordapp.com', 'media.discordapp.net'}
@@ -98,8 +100,9 @@ def written_at(message_id):
     return (int(message_id) >> 22) + 1420070400000           # 글 번호 안에 적힌 때 (1/1000 초)
 
 
-def download(a):
-    """붙은 그림 하나 → (확장자, 숨은 정보를 지운 그림)"""
+def download(a, strict=False):
+    """붙은 그림 하나 → (확장자, 숨은 정보를 지운 그림).
+    strict = 바깥에서 온 신청 — 디스코드에서 본 것과 월드에 걸리는 것이 달라질 수 있는 그림 (움직임 · 투명한 곳) 은 안 받는다"""
     if a.get('size', 0) > MAX_BYTES:
         raise BadImage('20 MB 를 넘음')
     if max(a.get('width') or 0, a.get('height') or 0) > MAX_SIDE:
@@ -115,11 +118,21 @@ def download(a):
         raise BadImage('그림을 받을 수 없음 (%d)' % e.code)
     except OSError:
         raise TryLater()
-    ext = EXT_OF[open_checked(data).format]
+    im = open_checked(data)
+    ext = EXT_OF[kind_of(im)]
+    if strict and im.format != 'MPO' and getattr(im, 'is_animated', False):
+        raise BadImage('움직이는 그림')
+    if strict and (im.mode in ('RGBA', 'LA', 'PA') or 'transparency' in im.info) and im.convert('RGBA').getextrema()[3][0] < 250:
+        raise BadImage('투명한 곳이 있는 그림')
     named = a['filename'].rsplit('.', 1)[1].lower().replace('jpeg', 'jpg')
     if ext != named:
         print('  이름은 %s 인데 실제는 %s — 실제 형식으로 저장' % (named, ext))
-    return ext, clean(data)
+    data = clean(data)
+    try:
+        make_board(flat_rgb(open_checked(data)), SIZE)       # 걸기 전에 한 번 만들어 본다 — 걸었다고 답한 뒤에 못 만드는 일이 없게
+    except Exception:
+        raise BadImage('포스터로 만들 수 없는 그림')
+    return ext, data
 
 
 def same_image(data, n):
@@ -337,16 +350,24 @@ def handle(m, rows, say, waiting):
 
 
 def hang_application(m, title, rows):
-    """승인된 신청 하나를 건다. 바깥에서 온 글이므로 제목에 '7번' 이 있어도 번호로 보지 않고 늘 빈 번호에 건다"""
+    """승인된 신청 하나를 건다. 바깥에서 온 글이므로 제목에 '7번' 이 있어도 번호로 보지 않고 늘 빈 번호에 건다 (걸려 있는 포스터는 안 건드림)"""
     images, name = images_of(m), tidy_name(title)
     if not images or not name:
         return None, '그림이나 제목이 없음', False
     try:
-        ext, data = download(images[0])
+        ext, data = download(images[0], strict=True)
+        twin = next((r for r in rows if same_image(data, r['번호'])), None)
     except BadImage as e:
         return None, str(e), False
     except TryLater:
         return None                                          # '승인함' 그대로 두고 다음 번에
+    except Exception as e:                                   # 신청 하나 때문에 나머지가 모두 멈추지 않게
+        warn('신청 그림을 읽다 멈춤 (%s)' % type(e).__name__)
+        return None, '그림을 읽지 못함', False
+    if twin:                                                 # 저장소에 올린 뒤 알리기 전에 끊겼으면 방금 건 것이 여기 걸린다
+        if twin['켬'] and twin['이름'] == name:
+            return twin['번호'], '', False
+        return None, '%d번에 이미 걸려 있는 그림' % twin['번호'], False
     n = hang(ext, data, None, name, False, rows, lambda *a: None)
     return (n, '', False) if n is not None else (None, '빈 번호가 없어 아직 못 걸었어요. `/제거 7번` 처럼 하나를 지운 뒤 다시 승인해 주세요.', True)
 
@@ -375,9 +396,9 @@ def main():
         warn('디스코드에 닿지 못함 — 이번에는 건너뜀')
         return
     mine = [m for m in messages if (everyone or m.get('author', {}).get('id') in allowed) and not m.get('author', {}).get('bot') and m.get('type', 0) in (0, 19)]
-    if mine and not any(m.get(k) for m in mine for k in ('content', 'attachments', 'embeds', 'sticker_items', 'poll')):
+    if mine and not any(m.get(k) for m in mine for k in ('content', 'attachments', 'embeds', 'sticker_items', 'poll', 'message_snapshots')):      # 끝의 것 = 전달한 글
         warn('글이 모두 비어 보임 — 디스코드 개발자 창에서 봇의 Message Content Intent 를 켜 주세요. 켠 뒤 다시 읽음')
-        return
+        messages, mine = [], []                              # 새 글은 안 읽은 것으로 두고 승인된 신청만 건다
     rows, answers = load_posters(), []
     print('새 글 %d 개 (바꿀 수 있는 사람 글 %d 개)' % (len(messages), len(mine)))
 
@@ -394,11 +415,18 @@ def main():
     def sayer(i):
         return lambda ok, text, world=False: answers.append({'글': i, '됨': ok, '말': text, '월드': world})
 
+    def broken(i, e, mark, was):
+        """글 하나를 처리하다 뜻밖의 문제가 나면 그 글만 물리고 알린다 — 다음 글까지 모두 멈추지 않게"""
+        warn('글 하나를 처리하다 멈춤 (%s) — 그 글만 건너뜀' % type(e).__name__)
+        del answers[mark:]
+        rows[:] = was
+        sayer(i)(False, '이 글을 처리하다 문제가 생겨 건너뛰었어요. 그림을 다시 저장해서 새로 올려 주세요.')
+
     old = [i for i in state.get('제목 기다림', []) if time.time() * 1000 - written_at(i) < KEEP_DAYS * DAY]
     waiting = Waiting(old, get)
     # 그림 글을 고쳐 제목을 적어 넣었으면 그것으로 건다
     for i in old:
-        mark = len(answers)
+        mark, was = len(answers), copy.deepcopy(rows)
         try:
             m = get(i)
             if m is None:
@@ -407,22 +435,26 @@ def main():
                 waiting.ids.remove(i)
         except TryLater:
             del answers[mark:]
+        except Exception as e:
+            broken(i, e, mark, was)
+            waiting.ids.remove(i)
     ids = {m['id'] for m in mine}
     for m in messages:
         if m['id'] in ids:
-            mark = len(answers)
+            mark, was = len(answers), copy.deepcopy(rows)
             try:
                 handle(m, rows, sayer(m['id']), waiting)
             except TryLater:
                 warn('디스코드에서 받다 끊김 — 이 글부터 다음 번에 다시 읽음')
                 del answers[mark:]
                 break
+            except Exception as e:
+                broken(m['id'], e, mark, was)
         last = m['id']
-    if applications.on():
-        try:
-            applications.hang_approved(ch, rows, lambda m, title: hang_application(m, title, rows))
-        except OSError:
-            warn('승인된 신청을 읽다 끊김 — 다음 번에 다시')
+    try:                                                     # 신청 버튼을 끈 뒤에도 남아 있던 신청은 끝까지 처리한다
+        applications.hang_approved(ch, rows, lambda m, title: hang_application(m, title, rows))
+    except OSError:
+        warn('승인된 신청을 읽다 끊김 — 다음 번에 다시')
     save_posters(rows)
     state = {'마지막 글': last}
     if waiting.ids:

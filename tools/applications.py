@@ -24,7 +24,7 @@ REFRESH_BUTTON = [{'type': 1, 'components': [{'type': 2, 'style': 2, 'label': '�
 
 
 def on():
-    """신청 버튼을 쓰는가"""
+    """신청 버튼을 띄우는가 (이미 들어온 신청은 꺼도 처리한다)"""
     return os.environ.get('DISCORD_APPLY_CHANNEL_ID', '').strip().isdigit()
 
 

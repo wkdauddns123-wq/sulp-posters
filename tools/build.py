@@ -149,8 +149,8 @@ def build(redo=()):
                     write(world(n), dxt.encode(im))
                     print('%s 번 만듦 (%d × %d)' % (key, *im.size))
                     new[key] = mark
-                except BadImage as e:
-                    warn('%s 번을 못 만듦: %s' % (key, e))
+                except Exception as e:                       # 한 장 때문에 나머지가 모두 멈추지 않게
+                    warn('%s 번을 못 만듦: %s' % (key, e if isinstance(e, BadImage) else type(e).__name__))
             else:
                 new[key] = mark
         if key not in new and key in old:
