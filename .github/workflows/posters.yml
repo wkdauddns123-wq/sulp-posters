@@ -49,13 +49,6 @@ jobs:
       - name: 완성 그림과 목록 만들기
         run: '"$RUNNER_TEMP/venv/bin/python" tools/build.py'
 
-      - name: 처음 켰을 때 안내와 지금 포스터를 채널에 올리기
-        continue-on-error: true
-        env:
-          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
-          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
-        run: '"$RUNNER_TEMP/venv/bin/python" tools/to_discord.py'
-
       - name: 바뀐 것이 있으면 커밋
         id: commit
         run: |
@@ -78,6 +71,13 @@ jobs:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
         run: '"$RUNNER_TEMP/venv/bin/python" tools/answer.py'
+
+      - name: 채널의 안내 · 포스터 카드 · 목록을 지금 모습으로
+        continue-on-error: true
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+        run: '"$RUNNER_TEMP/venv/bin/python" tools/board.py'
 
       - name: 내보낼 것 모으기
         if: github.event_name != 'schedule' || steps.commit.outputs.changed == 'true'
