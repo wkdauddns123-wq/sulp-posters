@@ -9,6 +9,8 @@ on:
       - 'posters/**'
       - 'posters.json'
       - 'index.html'
+      - 'tools/**'
+      - '.github/workflows/posters.yml'
   schedule:
     - cron: '7,37 * * * *'      # 30 분마다 (정각은 깃허브가 붐벼 7 분 · 37 분)
 
