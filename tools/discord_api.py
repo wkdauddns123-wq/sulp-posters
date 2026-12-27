@@ -29,7 +29,8 @@ def fetch(url, headers, limit):
 
 
 class Channel:
-    """채널 하나. 너무 자주 물어봤다고 하면 (429) 기다렸다 다시 한다"""
+    """채널 하나. 너무 자주 물어봤다고 하면 (429) 기다렸다 다시 한다
+    올린 지 1 시간이 넘은 글은 한 시간에 몇 번밖에 못 고친다 (429 · 30046). 이것은 기다려도 소용없어 바로 알린다 — 부르는 쪽이 새로 올린다"""
 
     def __init__(self, token, channel):
         self.token, self.channel = token, channel
@@ -40,7 +41,7 @@ class Channel:
         if file:                                             # (파일 이름, 알맹이)
             edge = uuid.uuid4().hex
             parts = [('name="payload_json"', 'application/json', json.dumps(body, ensure_ascii=False).encode()),
-                     ('name="files[0]"; filename="%s"' % file[0], KIND[file[0].rsplit('.', 1)[1]], file[1])]
+                     ('name="files[0]"; filename="%s"' % file[0], KIND.get(file[0].rsplit('.', 1)[-1].lower(), 'image/jpeg'), file[1])]
             data = b''.join(('--%s\r\nContent-Disposition: form-data; %s\r\nContent-Type: %s\r\n\r\n' % (edge, d, t)).encode() + b + b'\r\n'
                             for d, t, b in parts) + ('--%s--\r\n' % edge).encode()
             headers['Content-Type'] = 'multipart/form-data; boundary=' + edge
@@ -54,7 +55,7 @@ class Channel:
                     raw = r.read(50 * 1024 * 1024)
                 return json.loads(raw) if raw else None
             except urllib.error.HTTPError as e:
-                if e.code != 429 or turn == 3:
+                if e.code != 429 or turn == 3 or b'30046' in e.read(2000):
                     raise
                 time.sleep(min(60, float(e.headers.get('Retry-After') or 5)))
 
@@ -88,8 +89,10 @@ class Channel:
         room = self.call('POST', '/users/@me/channels', {'recipient_id': person})['id']
         self.call('POST', '/channels/%s/messages' % room, {'content': text, 'allowed_mentions': {'parse': []}})
 
-    def send(self, text, file=None, reply=None, components=None):
+    def send(self, text, file=None, reply=None, components=None, quiet=False):
         body = {'content': text, 'allowed_mentions': {'parse': [], 'replied_user': False}}
+        if quiet:                                            # 알림 소리 없이
+            body['flags'] = 4096
         if reply:
             body['message_reference'] = {'message_id': reply, 'fail_if_not_exists': False}
         if components:

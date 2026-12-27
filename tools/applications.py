@@ -11,6 +11,7 @@ import time
 import urllib.error
 
 from common import ROOT, WANTED, read, renumber, warn, write
+from discord_api import fetch
 
 WAITING = '## 📮 포스터 신청'
 APPROVED = '## ⏳ 승인함 · 곧 걸려요'
@@ -100,6 +101,18 @@ def restate(content, head, more='', drop='⚠️'):
     return '\n'.join(l for l in lines if l)[:2000]
 
 
+def rewrite(ch, m, text, components=None):
+    """글을 고친다. 오래된 글이라 못 고치면 새로 올리고 옛 글을 지운다 — 그대로 두면 같은 일을 1 분마다 되풀이한다"""
+    try:
+        ch.edit(m['id'], text, components=components)
+    except urllib.error.HTTPError as e:
+        if e.code != 429:
+            raise
+        a = next(iter(m.get('attachments') or []), None)
+        ch.send(text, (a['filename'], fetch(a['url'], {}, 50 * 1024 * 1024)) if a else None, components=components)
+        ch.delete(m['id'])
+
+
 def finish(ch):
     """건 결과를 신청 글에 적고 신청자에게 DM 으로 알린다"""
     if not os.path.exists(DONE):
@@ -114,7 +127,7 @@ def finish(ch):
             if '지움' in d:
                 more = '10분쯤 뒤 월드에 반영돼요.' + (' 뒤 번호는 한 칸씩 당겨졌어요.' if d['뒤'] else '') if '✅' in d['지움'] else ''
                 name = POSTER.search(m['content'])
-                ch.edit(d['글'], restate(NUMBER.sub('', m['content']), d['지움'], more))
+                rewrite(ch, m, restate(NUMBER.sub('', m['content']), d['지움'], more))
                 try:
                     if d['사람']:
                         ch.dm(d['사람'], d['지움'].replace('## ', '') + (' — **%s**' % name.group(1) if name else '') + ('\n' + more if more else ''))
@@ -123,7 +136,7 @@ def finish(ch):
                 continue
             if d['다시']:
                 lines = [l for l in m['content'].split('\n') if not l.startswith('**승인**')]
-                ch.edit(d['글'], restate('\n'.join(lines), WAITING, '⚠️ %s' % d['까닭']), components=BUTTONS)
+                rewrite(ch, m, restate('\n'.join(lines), WAITING, '⚠️ %s' % d['까닭']), components=BUTTONS)
                 continue
             if d['번호'] is not None:
                 head, dm = '## ✅ %d번에 걸렸어요' % d['번호'], '신청하신 **%s** 포스터가 SULP 런던 광장에 걸렸어요! 🎉 월드에는 10분쯤 뒤부터 보여요.' % d['제목']
@@ -135,7 +148,7 @@ def finish(ch):
                     ch.dm(d['사람'], dm)
             except urllib.error.HTTPError as e:
                 told = '(신청한 분이 DM 을 막아 두어 알리지 못했어요)' if e.code == 403 else '(신청한 분에게 알리지 못했어요)'
-            ch.edit(d['글'], restate(m['content'], head, told), components=[])
+            rewrite(ch, m, restate(m['content'], head, told), components=[])
         except urllib.error.HTTPError as e:
             warn('신청 글을 못 고침 (%d)' % e.code)
         except OSError:

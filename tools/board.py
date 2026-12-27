@@ -2,6 +2,7 @@
 #
 # 안내  : 맨 처음 글. 바뀌면 그 자리에서 고친다.
 # 카드  : 포스터 한 장에 글 하나. 새로 걸리면 올리고, 번호 · 제목 · 그림이 바뀌면 그 자리에서 고치고, 지워지면 지운다.
+#         오래된 글을 여럿 고치면 디스코드가 막으므로, 막힌 카드부터는 새로 올리고 옛 것을 지운다 (차례는 늘 번호대로).
 # 신청  : DISCORD_APPLY_CHANNEL_ID 를 넣었을 때만. 그 채널에 [포스터 신청 시작하기] 글 하나를 띄워 둔다 (버튼에 답하는 쪽은 worker/worker.js).
 # 목록  : 채널에 하나만. 바뀌거나 누가 '/목록' 이라고 적으면 옛 것을 지우고 맨 아래에 새로 띄운다.
 #
@@ -102,9 +103,20 @@ def sync(ch, rows, again=False, rest=1.1):
     did = {'올림': 0, '고침': 0, '지움': 0}
 
     def step(kind, fn, *a, **k):
-        fn(*a, **k)
+        out = fn(*a, **k)
         did[kind] += 1
-        time.sleep(rest)
+        time.sleep(rest / 4 if kind == '지움' else rest)
+        return out
+
+    def fix(m, *a):
+        """고쳤으면 True. 오래된 글이라 디스코드가 못 고치게 하면 False"""
+        try:
+            step('고침', ch.edit, m['id'], *a)
+            return True
+        except urllib.error.HTTPError as e:
+            if e.code != 429:
+                raise
+            return False
 
     guides, cards, lists = [], {}, []
     for m in ch.mine():
@@ -120,23 +132,26 @@ def sync(ch, rows, again=False, rest=1.1):
     if not guides:
         step('올림', ch.send, GUIDE)
     elif guides[0]['content'] != GUIDE:
-        step('고침', ch.edit, guides[0]['id'], GUIDE)
+        fix(guides[0], GUIDE)                                # 못 고치면 다음 번에
     rows = [r for r in rows if r['원본']]
     slots = {r['칸'] for r in rows}
     for slot, have in cards.items():                         # 없어진 포스터와 겹친 카드
         for m in have if slot not in slots else have[1:]:
             step('지움', ch.delete, m['id'])
-    for r in sorted(rows, key=lambda r: r['번호']):
+    last = 0
+    for r in sorted(rows, key=lambda r: r['번호']):           # 카드는 위에서부터 번호 차례. 하나를 새로 올리면 그 뒤도 차례로 새로 올린다
         m, text = cards.get(r['칸'], [None])[0], card_text(r)
-        if m is None:
-            step('올림', ch.send, text, card_file(r))
-        elif not same_file(m, r):
-            step('고침', ch.edit, m['id'], text, card_file(r))
-        elif m['content'] != text:
-            step('고침', ch.edit, m['id'], text)
+        if m and int(m['id']) > last:
+            same = same_file(m, r)
+            if (same and m['content'] == text) or fix(m, text, None if same else card_file(r)):
+                last = int(m['id'])
+                continue
+        last = int(step('올림', ch.send, text, card_file(r), quiet=True)['id'])
+        if m:
+            step('지움', ch.delete, m['id'])
     text, button = list_text(rows), applications.REFRESH_BUTTON if applications.on() else None
     if again or did['올림'] or len(lists) != 1 or lists[0]['content'] != text or applications.has_button(lists[0], 'refresh') != bool(button):
-        step('올림', ch.send, text, components=button)                          # 새 것을 띄운 다음 옛 것을 지운다 — 끊겨도 목록이 사라지지 않게
+        step('올림', ch.send, text, components=button, quiet=True)                          # 새 것을 띄운 다음 옛 것을 지운다 — 끊겨도 목록이 사라지지 않게
         for m in lists:
             step('지움', ch.delete, m['id'])
     return did
