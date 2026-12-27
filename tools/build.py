@@ -1,11 +1,11 @@
 # posters/ + posters.json → p/ (완성 그림) + t/ (월드가 읽는 꼴) + list.txt (월드가 읽는 목록)
 #
 #   python tools/build.py              바뀐 포스터만 다시 만든다
-#   python tools/build.py --redo 7     7 번을 억지로 다시 만든다
+#   python tools/build.py --redo 7     7 칸 (posters/07.…) 을 억지로 다시 만든다
 #   python tools/build.py --site       깃허브 페이지로 내보낼 것만 _site 에 모은다
 #
 # 이미 있는 p/ 그림은 원본이 그대로면 손대지 않는다 (원본의 지문을 state/build.json 에 적어 둔다).
-#   처음 넣은 p/ 그림은 월드에 걸려 있던 것 그대로다. 18 번은 원본의 QR 이 너무 작아 손으로 또렷하게 다시 그린 판이라
+#   처음 넣은 p/ 그림은 월드에 걸려 있던 것 그대로다. 18 칸은 원본의 QR 이 너무 작아 손으로 또렷하게 다시 그린 판이라
 #   --redo 18 을 하면 QR 이 흐려진다.
 #
 # 판 만들기: 런던 광장 액자는 가로 : 세로 = 0.604 (판 좌표 640 × 1056). 포스터를 자르지 않고 가로 (또는 세로) 에 꽉 차게 넣고,
@@ -92,28 +92,28 @@ def tidy_sources(rows):
             numbers.add(int(m.group(1)))
         else:
             warn('posters/ 에 번호가 아닌 파일이 있어 건너뜀 (01 ~ 30 · 99 의 png · jpg · webp 만)')
-    by = {r['번호']: r for r in rows}
+    by = {r['칸']: r for r in rows}                          # 파일 이름은 보이는 번호가 아니라 칸이다
     for n in sorted(numbers | set(by)):
         names, row = files_of(n), by.get(n)
         if not names:
             if n == WANTED:
-                warn('99 번 원본이 없음 — 걸려 있던 그림을 그대로 둠')
+                warn('99 칸 원본이 없음 — 걸려 있던 그림을 그대로 둠')
                 continue
-            rows.remove(row)                                 # 원본을 지우면 그 번호를 뺀 것
+            rows.remove(row)                                 # 원본을 지우면 그 포스터를 뺀 것
             for f in (page(n), world(n)):
                 if os.path.exists(f):
                     os.remove(f)
-            print('%02d 번 뺌 (원본이 지워짐)' % n)
+            print('%02d 칸 뺌 (원본이 지워짐)' % n)
             continue
         fresh = [f for f in names if not row or f != row['원본']]
         if len(names) > 1 and len(fresh) > 1:
-            warn('%02d 번 그림이 여럿 — 하나만 남겨 주세요. 이번에는 그대로 둠' % n)
+            warn('%02d 칸 그림이 여럿 — 하나만 남겨 주세요. 이번에는 그대로 둠' % n)
             continue
         pick = fresh[0] if fresh else names[0]
         try:
             data = clean(read(os.path.join(POSTERS, pick)))
         except BadImage as e:
-            warn('%02d 번 새 그림을 못 씀: %s' % (n, e))
+            warn('%02d 칸 새 그림을 못 씀: %s' % (n, e))
             continue
         for f in names:
             if f != pick:
@@ -122,12 +122,12 @@ def tidy_sources(rows):
         if name != pick:
             os.replace(os.path.join(POSTERS, pick), os.path.join(POSTERS, name))
         if write(os.path.join(POSTERS, name), data):
-            print('%02d 번 원본의 숨은 정보를 지움' % n)
+            print('%02d 칸 원본의 숨은 정보를 지움' % n)
         if row:
             row['원본'] = name
         else:
-            add_poster(rows, {'번호': n, '이름': '', '켬': True, '원본': name})
-            print('%02d 번 새로 넣음' % n)
+            add_poster(rows, {'번호': 0, '이름': '', '켬': True, '원본': name, '칸': n})
+            print('%02d 칸 새로 넣음' % n)
 
 
 def build(redo=()):
@@ -137,7 +137,7 @@ def build(redo=()):
     old = json.loads(read(SOURCES)) if os.path.exists(SOURCES) else {}
     new, lines = {}, []
     for r in rows:
-        n, key, path = r['번호'], '%02d' % r['번호'], page(r['번호'])
+        n, key, path = r['칸'], '%02d' % r['칸'], page(r['칸'])
         src = os.path.join(POSTERS, r['원본'])
         data = read(src) if os.path.isfile(src) else None
         if data is not None:
@@ -147,10 +147,10 @@ def build(redo=()):
                     im = make_board(flat_rgb(open_checked(data)), TALL if r.get('크게') else SIZE)
                     write(path, jpeg(im))
                     write(world(n), dxt.encode(im))
-                    print('%s 번 만듦 (%d × %d)' % (key, *im.size))
+                    print('%s 칸 만듦 (%d × %d)' % (key, *im.size))
                     new[key] = mark
                 except Exception as e:                       # 한 장 때문에 나머지가 모두 멈추지 않게
-                    warn('%s 번을 못 만듦: %s' % (key, e if isinstance(e, BadImage) else type(e).__name__))
+                    warn('%s 칸을 못 만듦: %s' % (key, e if isinstance(e, BadImage) else type(e).__name__))
             else:
                 new[key] = mark
         if key not in new and key in old:
@@ -158,7 +158,7 @@ def build(redo=()):
         if os.path.exists(path) and not os.path.exists(world(n)):
             with Image.open(path) as im:
                 write(world(n), dxt.encode(im))
-            print('%s 번 월드용 만듦' % key)
+            print('%s 칸 월드용 만듦' % key)
         if r['켬'] and os.path.exists(path):
             mark = sha(read(path))[:12]
             stamp(n, mark)
@@ -172,7 +172,7 @@ def stamp(n, mark):
     data = read(world(n))
     if not dxt.size_of(len(data)):
         data = data[:-12]
-    assert dxt.size_of(len(data)), '월드용 그림 크기가 이상함: %d 번 %d' % (n, len(data))
+    assert dxt.size_of(len(data)), '월드용 그림 크기가 이상함: %d 칸 %d' % (n, len(data))
     write(world(n), data + mark.encode('ascii'))
 
 
@@ -207,7 +207,7 @@ def site():
 
 if __name__ == '__main__':
     a = argparse.ArgumentParser(description='포스터 완성 그림과 목록 만들기')
-    a.add_argument('--redo', type=int, nargs='+', default=[], metavar='번호')
+    a.add_argument('--redo', type=int, nargs='+', default=[], metavar='칸')
     a.add_argument('--site', action='store_true')
     a = a.parse_args()
     site() if a.site else build(a.redo)

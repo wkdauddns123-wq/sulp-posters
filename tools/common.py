@@ -22,7 +22,7 @@ STATE = os.path.join(ROOT, 'state')
 JSON = os.path.join(ROOT, 'posters.json')
 LIST = os.path.join(ROOT, 'list.txt')
 
-FIRST, LAST = 1, 30          # 월드가 아는 번호 (주소가 월드에 박혀 있어 늘리려면 월드를 다시 올려야 한다)
+FIRST, LAST = 1, 30          # 월드가 아는 칸 (주소가 월드에 박혀 있어 늘리려면 월드를 다시 올려야 한다)
 WANTED = 99                  # '포스터 모집 중' — 늘 맨 끝, 끄지 않는다
 MAX_BYTES = 20 * 1024 * 1024
 MAX_SIDE = 8192
@@ -66,7 +66,9 @@ def sha(data):
 
 # ── posters.json ──────────────────────────────────────────────
 def load_posters():
-    """[{번호, 이름, 켬, 원본, (크게)}] — 적힌 차례 그대로, 99 번은 맨 끝으로"""
+    """[{번호, 이름, 켬, 원본, 칸, (크게)}] — 적힌 차례 그대로, 모집 중은 맨 끝으로
+    번호 = 사람에게 보이는 번호. 적힌 차례대로 1 부터 빈칸 없이 (하나를 지우면 뒤가 당겨진다)
+    칸   = 그림 파일과 월드 주소의 번호 (posters/07.png · t/07.txt). 걸려 있는 동안 안 바뀐다 — 번호가 당겨져도 월드가 그림을 다시 받지 않게"""
     try:
         rows = json.loads(read(JSON).decode('utf-8-sig'))['포스터']
     except ValueError as e:
@@ -75,35 +77,47 @@ def load_posters():
         raise SystemExit('posters.json 에 "포스터" 목록이 없습니다')
     out, seen = [], set()
     for r in rows:
-        n = r.get('번호') if isinstance(r, dict) else None
+        n = r.get('칸', r.get('번호')) if isinstance(r, dict) else None      # 칸이 없으면 번호가 곧 칸 (예전에 적은 것)
         if type(n) is not int or not ok_number(n):
-            raise SystemExit('posters.json: 번호는 %d ~ %d 또는 %d 이어야 합니다' % (FIRST, LAST, WANTED))
+            raise SystemExit('posters.json: 칸은 %d ~ %d 또는 %d 이어야 합니다' % (FIRST, LAST, WANTED))
         if type(r.get('켬', True)) is not bool:
-            raise SystemExit('posters.json: %d 번의 "켬" 은 true 나 false 여야 합니다' % n)
+            raise SystemExit('posters.json: 칸 %d 의 "켬" 은 true 나 false 여야 합니다' % n)
         if n in seen:
-            raise SystemExit('posters.json: %d 번이 두 번 있습니다' % n)
+            raise SystemExit('posters.json: 칸 %d 이 두 번 있습니다' % n)
         seen.add(n)
-        row = {'번호': n, '이름': str(r.get('이름', '')), '켬': r.get('켬', True) or n == WANTED, '원본': str(r.get('원본', ''))}
+        row = {'번호': n, '이름': str(r.get('이름', '')), '켬': r.get('켬', True) or n == WANTED, '원본': str(r.get('원본', '')), '칸': n}
         if r.get('크게') is True:
             row['크게'] = True
         out.append(row)
-    return sorted(out, key=lambda r: r['번호'] == WANTED)
+    out.sort(key=lambda r: r['칸'] == WANTED)
+    renumber(out)
+    return out
+
+
+def renumber(rows):
+    """번호를 차례대로 1, 2, 3 … 으로 다시 매긴다 (모집 중은 늘 99)"""
+    n = FIRST
+    for r in rows:
+        r['번호'] = WANTED if r['칸'] == WANTED else n
+        n += r['칸'] != WANTED
 
 
 def save_posters(rows):
-    rows = sorted(rows, key=lambda r: r['번호'] == WANTED)
+    rows = sorted(rows, key=lambda r: r['칸'] == WANTED)
+    renumber(rows)
     body = ',\n'.join('    ' + json.dumps(r, ensure_ascii=False) for r in rows)
     return write(JSON, ('{\n  "포스터": [\n%s\n  ]\n}\n' % body).encode('utf-8'))
 
 
 def add_poster(rows, row):
-    """새 포스터는 '모집 중' 바로 앞에"""
-    at = next((i for i, r in enumerate(rows) if r['번호'] == WANTED), len(rows))
+    """새 포스터는 '모집 중' 바로 앞에 — 맨 뒤 번호가 된다"""
+    at = next((i for i, r in enumerate(rows) if r['칸'] == WANTED), len(rows))
     rows.insert(at, row)
+    renumber(rows)
 
 
 def files_of(n):
-    """posters/ 안에서 n 번 그림 파일들 (7.png · 07.PNG 도 7 번으로 본다)"""
+    """posters/ 안에서 n 칸의 그림 파일들 (7.png · 07.PNG 도 7 칸으로 본다)"""
     out = []
     for name in sorted(os.listdir(POSTERS)):
         m = FILE_RE.match(name)

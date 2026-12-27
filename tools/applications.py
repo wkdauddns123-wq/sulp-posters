@@ -1,7 +1,7 @@
 # 신청 버튼으로 들어와 스태프가 승인한 포스터를 걸고, 월드 주인이 봇과의 DM 에서 지우라고 한 것을 지운다 (바로 답하는 쪽은 worker/worker.js)
 #
 # 신청은 스태프 채널에 있는 봇의 글 하나이고, 첫 줄이 지금 상태다 (worker.js 와 같아야 한다).
-#   기다림 → (승인) → 승인함 → 이 파일이 빈 번호에 걸고 → 걸림. 빈 번호가 없으면 다시 기다림으로 돌린다.
+#   기다림 → (승인) → 승인함 → 이 파일이 맨 뒤 번호로 걸고 → 걸림. 자리가 없으면 다시 기다림으로 돌린다.
 # 글을 고치고 신청자에게 알리는 것은 저장소에 올라간 뒤 (answer.py) — 중간에 끊기면 '승인함' 그대로라 다음 번에 다시 건다.
 # 기록과 저장소에는 신청한 사람 · 제목을 남기지 않는다 (제목은 걸린 뒤 posters.json 에만).
 import json
@@ -10,14 +10,14 @@ import re
 import time
 import urllib.error
 
-from common import ROOT, read, warn, write
+from common import ROOT, WANTED, read, renumber, warn, write
 
 WAITING = '## 📮 포스터 신청'
 APPROVED = '## ⏳ 승인함 · 곧 걸려요'
 REMOVING = '## 🧹 지우는 중'
 DONE = os.path.join(ROOT, '_applied.json')                 # 저장소에는 안 올림
 TITLE = re.compile(r'^\*\*제목\*\* : (.+)$', re.M)
-NUMBER = re.compile(r'^\*\*번호\*\* : (\d{1,2})$', re.M)
+NUMBER = re.compile(r'^\*\*번호\*\* : (\d{1,2})(?: · 칸 (\d{1,2}))?$', re.M)      # 칸 = 그림 파일 번호. 앞의 것을 지워 번호가 당겨져도 그 포스터를 찾게
 POSTER = re.compile(r'^\*\*포스터\*\* : (.+)$', re.M)
 REMOVER = re.compile(r'^\*\*지운 사람\*\* : <@(\d+)>', re.M)
 PERSON = re.compile(r'^\*\*신청한 사람\*\* : <@(\d+)>', re.M)
@@ -58,28 +58,29 @@ def commands(ch):
 
 
 def take_down(m, rows, remove):
-    """지우기 하나. 그 사이 그 번호가 다른 포스터로 바뀌었으면 안 지운다"""
-    n, name, who = NUMBER.search(m['content']), POSTER.search(m['content']), REMOVER.search(m['content'])
-    out = {'글': m['id'], '사람': who.group(1) if who else ''}
-    if not n or not name:
+    """지우기 하나. 그 사이 그 자리가 다른 포스터로 바뀌었으면 안 지운다"""
+    at, name, who = NUMBER.search(m['content']), POSTER.search(m['content']), REMOVER.search(m['content'])
+    out = {'글': m['id'], '사람': who.group(1) if who else '', '뒤': False}
+    if not at or not name:
         return {**out, '지움': '## ⚠️ 지우지 못했어요 (번호를 찾지 못함)'}
-    n = int(n.group(1))
-    row = next((r for r in rows if r['번호'] == n), None)
+    n = int(at.group(1))
+    key, value = ('칸', int(at.group(2))) if at.group(2) else ('번호', n)
+    row = next((r for r in rows if r[key] == value), None)
     if row and (row['이름'].strip() or '(제목 없음)') != name.group(1).strip():
         return {**out, '지움': '## ⚠️ 지우지 않았어요 (그 사이 %d번이 다른 포스터로 바뀜)' % n}
     if row:
-        remove(n, rows)
+        out['뒤'] = any(row['번호'] < r['번호'] < WANTED for r in rows)
+        remove(row['칸'], rows)
         print('%02d 번 지움' % n)
     return {**out, '지움': '## ✅ %d번을 지웠어요' % n}
 
 
 def hang_approved(ch, rows, hang, remove):
-    """승인된 신청을 걸고 지우라고 한 것을 지운다 (지우기부터, 들어온 차례로). hang(글, 제목) → (번호, 까닭, 다시 해 볼 만한가) · 지금 못 받으면 None"""
-    done = []
-    for m in sorted(ch.mine(), key=lambda m: not m['content'].startswith(REMOVING)):      # 지우기부터 — 자리를 비우자마자 승인한 것이 그 자리에 들어가게
-        if m['content'].startswith(REMOVING):
-            done.append(take_down(m, rows, remove))
-            continue
+    """승인된 신청을 걸고 지우라고 한 것을 지운다 (지우고 번호를 당긴 다음 맨 뒤에 건다). hang(글, 제목) → (번호, 까닭, 다시 해 볼 만한가) · 지금 못 받으면 None"""
+    mine = ch.mine()
+    done = [take_down(m, rows, remove) for m in mine if m['content'].startswith(REMOVING)]
+    renumber(rows)                                           # 다 지운 다음에 한꺼번에 당긴다 — 지우는 동안은 글에 적힌 번호 그대로
+    for m in mine:
         if not m['content'].startswith(APPROVED):
             continue
         title, who = TITLE.search(m['content']), PERSON.search(m['content'])
@@ -111,11 +112,12 @@ def finish(ch):
             if m is None:
                 continue
             if '지움' in d:
-                more = '10분쯤 뒤 월드에 반영돼요.' if '✅' in d['지움'] else ''
+                more = '10분쯤 뒤 월드에 반영돼요.' + (' 뒤 번호는 한 칸씩 당겨졌어요.' if d['뒤'] else '') if '✅' in d['지움'] else ''
+                name = POSTER.search(m['content'])
                 ch.edit(d['글'], restate(NUMBER.sub('', m['content']), d['지움'], more))
                 try:
                     if d['사람']:
-                        ch.dm(d['사람'], d['지움'].replace('## ', '') + ('. ' + more if more else ''))
+                        ch.dm(d['사람'], d['지움'].replace('## ', '') + (' — **%s**' % name.group(1) if name else '') + ('\n' + more if more else ''))
                 except urllib.error.HTTPError as e:
                     warn('지운 것을 DM 으로 못 알림 (%d)' % e.code)
                 continue

@@ -21,13 +21,13 @@
 <main id="wall"></main>
 <script>
   const wall = document.getElementById('wall');
-  function hang(key, mark, name) {
+  function hang(key, mark, name, no = key) {                 // key = 그림 파일 번호 (칸), no = 보이는 번호
     const box = document.createElement('figure'), img = document.createElement('img'), cap = document.createElement('figcaption');
     img.loading = 'lazy';
-    img.alt = name || key + '번 포스터';
+    img.alt = name || no + '번 포스터';
     img.src = 'p/' + key + '.jpg' + (mark ? '?' + mark : '');
     img.onerror = () => box.remove();
-    cap.textContent = key + (name ? ' · ' + name : '');
+    cap.textContent = no + (name ? ' · ' + name : '');
     box.append(img, cap);
     wall.append(box);
   }
@@ -39,9 +39,9 @@
   (async () => {
     try {
       const lines = (await (await get('list.txt')).text()).trim().split('\n').slice(1);
-      const names = {};
-      try { for (const r of (await (await get('posters.json')).json())['포스터']) names[r['번호']] = r['이름']; } catch (e) { }
-      for (const line of lines) { const [key, mark] = line.split('|'); hang(key, mark, names[+key]); }
+      const rows = {};
+      try { for (const r of (await (await get('posters.json')).json())['포스터']) rows[r['칸'] || r['번호']] = r; } catch (e) { }
+      for (const line of lines) { const [key, mark] = line.split('|'); const r = rows[+key] || {}; hang(key, mark, r['이름'], r['번호'] || +key); }
     } catch (e) {
       // 컴퓨터에서 파일로 바로 열면 목록을 못 읽는다 — 있는 그림을 번호대로
       for (let n = 1; n <= 30; n++) hang(String(n).padStart(2, '0'));

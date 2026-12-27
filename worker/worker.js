@@ -1,7 +1,7 @@
 // 포스터 신청 버튼에 답하는 작은 프로그램 (클라우드플레어 Workers 에 올림)
 //
 //   [포스터 신청 시작하기] → 신청 창 (제목 · 그림 · 남길 말) → 스태프 채널에 신청 글 + [승인] [거절]
-//   [승인]  → 신청 글을 '승인함' 으로 바꾸고 깃허브를 깨움 → tools/from_discord.py 가 빈 번호에 걸고 신청자에게 알림
+//   [승인]  → 신청 글을 '승인함' 으로 바꾸고 깃허브를 깨움 → tools/from_discord.py 가 맨 뒤 번호로 걸고 신청자에게 알림
 //   [거절]  → 까닭을 적는 창 → 신청 글을 '거절함' 으로 바꾸고 신청자에게 알림
 //   [지금 반영하기] → 깃허브를 깨움
 //   /제거      → 봇과의 DM 에서 월드 주인만. 번호를 고르고 [지우기] 를 눌러야 스태프 채널에 '지우는 중' 글이 올라가고, tools/from_discord.py 가 지운 뒤 DM 으로 알림
@@ -209,6 +209,8 @@ async function stored(env, path, ms) {
 }
 const posters = async env => (await stored(env, 'posters.json', 2000))['포스터'];
 const WANTED = 99;                                            // '모집 중' — 지울 수 없음
+const slot = r => r['칸'] || r['번호'];                        // 그림 파일 번호 — 걸려 있는 동안 안 바뀐다 (보이는 번호는 앞의 것을 지우면 당겨진다)
+const last = rows => Math.max(0, ...rows.map(r => r['번호']).filter(n => n !== WANTED));
 const option = i => String(((i.data.options || [])[0] || {}).value || '');
 
 /** 번호를 고르기 쉽게 걸려 있는 포스터를 보여 준다 (글자를 치면 번호나 제목에 그 글자가 든 것만) */
@@ -232,28 +234,28 @@ async function remove(i, env) {
   const n = Number((/^\D*(\d{1,3})\D*$/.exec(option(i)) || [])[1]);
   if (!n) return whisper('`/제거 7번` 처럼 번호 하나만 적어 주세요.');
   if (n === WANTED) return whisper('99번 (모집 중) 은 늘 걸려 있어서 지울 수 없어요.');
-  const row = (await posters(env)).find(r => r['번호'] === n);
-  if (!row) return whisper(`${n}번은 이미 비어 있어요.`);
+  const rows = await posters(env), row = rows.find(r => r['번호'] === n), end = last(rows);
+  if (!row) return whisper(`${n}번은 없어요. 지금 ${end}번까지 걸려 있어요.`);
   return {
     type: 4,
     data: {
-      content: `**${n}번** ${tidy(row['이름'], 60) || '(제목 없음)'}\n이 포스터를 지울까요? 월드에서도 사라져요.`, allowed_mentions: quiet,
+      content: `**${n}번** ${tidy(row['이름'], 60) || '(제목 없음)'}\n이 포스터를 지울까요? 월드에서도 사라${n < end ? '지고, 뒤 번호는 한 칸씩 당겨져요' : '져요'}.`, allowed_mentions: quiet,
       components: [{ type: 1, components: [{ type: 2, style: 4, label: '지우기', custom_id: 'remove:' + tag(row) }, { type: 2, style: 2, label: '취소', custom_id: 'keep' }] }],
     },
   };
 }
-const tag = row => `${row['번호']}:${Array.from(row['이름']).slice(0, 40).join('')}`;      // 묻는 사이 그 번호가 다른 포스터로 바뀌면 달라진다
+const tag = row => `${slot(row)}:${Array.from(row['이름']).slice(0, 40).join('')}`;      // 묻는 사이 그 칸이 다른 포스터로 바뀌면 달라진다
 
 /** [지우기] → 스태프 채널에 기록을 남기고 깃허브를 깨운다. 실제로 지우는 것은 tools/from_discord.py */
 async function removeNow(i, env, later) {
-  const want = i.data.custom_id.slice('remove:'.length), n = Number(want.split(':')[0]);
-  const row = (await posters(env)).find(r => r['번호'] === n), name = row && (row['이름'] || '(제목 없음)');
+  const want = i.data.custom_id.slice('remove:'.length);
+  const row = (await posters(env)).find(r => slot(r) === Number(want.split(':')[0])), n = row && row['번호'], name = row && (row['이름'] || '(제목 없음)');
   const say = content => ({ type: 7, data: { content, components: [], allowed_mentions: quiet } });
-  if (!row) return say(`${n}번은 이미 비어 있어요.`);
-  if (tag(row) !== want) return say(`⚠️ 그 사이 ${n}번이 다른 포스터로 바뀌어 지우지 않았어요. \`/제거\` 를 다시 해 주세요.`);
+  if (!row) return say('이미 지워진 포스터예요.');
+  if (tag(row) !== want) return say(`⚠️ 그 사이 다른 포스터로 바뀌어 지우지 않았어요. \`/제거\` 를 다시 해 주세요.`);
   later((async () => {
     try {
-      await discord(env, 'POST', `/channels/${env.STAFF_CHANNEL}/messages`, { content: [REMOVING, `**번호** : ${n}`, `**포스터** : ${name}`, `**지운 사람** : <@${i.user.id}>`].join('\n'), allowed_mentions: quiet });
+      await discord(env, 'POST', `/channels/${env.STAFF_CHANNEL}/messages`, { content: [REMOVING, `**번호** : ${n} · 칸 ${slot(row)}`, `**포스터** : ${name}`, `**지운 사람** : <@${i.user.id}>`].join('\n'), allowed_mentions: quiet });
     } catch (e) {
       console.log('지우기를 못 넘김', e.message);
       return tell(i, 'PATCH', '/messages/@original', { content: `⚠️ 잠시 문제가 생겨 ${n}번을 못 지웠어요. \`/제거\` 를 다시 해 주세요.` });

@@ -1,7 +1,7 @@
 # 채널을 저장소와 똑같이 맞춘다 — 등록 방법 안내 · 포스터 카드 (번호 + 제목 + 그림) · 번호별 목록 · (다른 채널에) 신청 버튼
 #
 # 안내  : 맨 처음 글. 바뀌면 그 자리에서 고친다.
-# 카드  : 포스터 한 장에 글 하나. 새로 걸리면 올리고, 그림이나 제목이 바뀌면 그 자리에서 고치고, 지워지면 지운다.
+# 카드  : 포스터 한 장에 글 하나. 새로 걸리면 올리고, 번호 · 제목 · 그림이 바뀌면 그 자리에서 고치고, 지워지면 지운다.
 # 신청  : DISCORD_APPLY_CHANNEL_ID 를 넣었을 때만. 그 채널에 [포스터 신청 시작하기] 글 하나를 띄워 둔다 (버튼에 답하는 쪽은 worker/worker.js).
 # 목록  : 채널에 하나만. 바뀌거나 누가 '/목록' 이라고 적으면 옛 것을 지우고 맨 아래에 새로 띄운다.
 #
@@ -16,13 +16,14 @@ import urllib.error
 from PIL import Image
 
 import applications
-from common import FIRST, LAST, POSTERS, WANTED, load_posters, open_checked, read, sha, warn
+from common import LAST, POSTERS, WANTED, load_posters, open_checked, read, sha, warn
 from discord_api import from_env
 from from_discord import RELIST
 
 GUIDE_HEAD = '## 📌 월드 포스터 등록 방법'
 LIST_HEAD = '## 📋 지금 걸린 포스터'
 CARD_RE = re.compile(r'^\*\*(\d{1,2})번\*\*')
+FILE_NO = re.compile(r'^(\d\d)[-.]')                          # 카드에 붙은 그림 이름의 앞 두 글자 = 칸 (번호가 당겨져도 어느 포스터의 카드인지 안다)
 MAX_SEND = 8 * 1024 * 1024                                   # 디스코드에 올릴 수 있는 크기가 10 MB 라 넉넉히
 PANEL_HEAD = '## 🖼️ SULP 런던 광장 포스터 신청'
 PANEL = PANEL_HEAD + """
@@ -39,7 +40,7 @@ VRChat 월드 **SULP** 런던 광장의 흐르는 포스터 판에 여러분의 
 GUIDE = GUIDE_HEAD + """
 이 채널에 **그림과 제목을 같이** 올리면 런던 광장 포스터 판에 걸려요. 월드를 다시 올릴 필요가 없어요.
 
-**새로 걸기** : 그림을 붙이고 글에 제목 적기 → 빈 번호에 걸려요
+**새로 걸기** : 그림을 붙이고 글에 제목 적기 → 맨 뒤 번호로 걸려요
 **그림 바꾸기** : 그림을 붙이고 `7번` 이라고 적기 (`7번 새 제목` 이면 제목도)
 **제목 고치기** : 그림 없이 `7번 제목 새 제목`
 **지우기** : 월드 주인만 할 수 있어요 (SULP 포스터 봇과의 DM 에서 `/제거`)
@@ -47,14 +48,15 @@ GUIDE = GUIDE_HEAD + """
 **목록 보기** : `/목록` (나에게만 보여요)
 
 • 제목이 없으면 걸지 않고 봇이 물어봐요. 그 글에 **답장으로 제목만** 적으면 걸려요
-• 한 글에 포스터 하나씩 · 번호는 %d ~ %d
+• 번호는 늘 1번부터 빈칸 없이 이어져요. 하나를 지우면 **뒤 번호가 한 칸씩 당겨지니** 번호를 적기 전에 맨 아래 목록을 봐 주세요
+• 한 글에 포스터 하나씩 · 모두 %d장까지
 • 세로로 긴 그림이 꼭 맞아요 (1024 × 1696 추천) · PNG · JPG · WebP · 20 MB 아래
 • QR 은 가로의 1/5 보다 크게
 • 올린 글은 봇이 1 ~ 2분 안에 읽고 답을 달아요 (오프라인으로 보이는 게 정상). 급하면 맨 아래 목록의 **지금 반영하기**
-• 다른 주최자의 신청은 **승인 · 거절** 단추가 붙은 글로 여기에 와요. 승인하면 빈 번호에 걸려요
+• 다른 주최자의 신청은 **승인 · 거절** 단추가 붙은 글로 여기에 와요. 승인하면 맨 뒤 번호로 걸려요
 • 올린 그림과 제목은 누구나 볼 수 있는 곳에 공개돼요. 주인에게 허락받은 포스터만 올려 주세요
 
-아래에 포스터가 번호와 제목별로 있고, 맨 아래 목록이 늘 지금 모습이에요.""" % (FIRST, LAST)
+아래에 포스터가 번호와 제목별로 있고, 맨 아래 목록이 늘 지금 모습이에요.""" % LAST
 
 
 def plain(name):
@@ -76,7 +78,7 @@ def card_file(r):
         out = io.BytesIO()
         im.save(out, 'JPEG', quality=90)
         data, ext = out.getvalue(), 'jpg'
-    return '%02d-%s.%s' % (r['번호'], mark, ext), data
+    return '%02d-%s.%s' % (r['칸'], mark, ext), data
 
 
 def same_file(message, r):
@@ -89,9 +91,9 @@ def same_file(message, r):
 
 def list_text(rows):
     rows = sorted(rows, key=lambda r: r['번호'])
-    free = LAST - FIRST + 1 - sum(r['번호'] != WANTED for r in rows)
+    free = LAST - sum(r['번호'] != WANTED for r in rows)
     lines = ['`%02d번` %s%s' % (r['번호'], plain(r['이름']), '' if r['켬'] else ' (내려 둠)') for r in rows]
-    foot = '빈 번호 %d개 · 새로 걸기 = 그림 + 제목 · 제목 고치기 = `7번 제목 새 제목`' % free
+    foot = '%d장 더 걸 수 있어요 · 새로 걸기 = 그림 + 제목 · 제목 고치기 = `7번 제목 새 제목`' % free
     text = '\n'.join(['%s %d장' % (LIST_HEAD, sum(r['켬'] for r in rows))] + lines + ['', foot])
     return text if len(text) <= 2000 else text[:1999] + '…'
 
@@ -113,18 +115,19 @@ def sync(ch, rows, again=False, rest=1.1):
         elif text.startswith(LIST_HEAD):
             lists.append(m)
         elif c and m.get('attachments'):
-            cards.setdefault(int(c.group(1)), []).append(m)
+            f = FILE_NO.match(m['attachments'][0].get('filename', ''))
+            cards.setdefault(int((f or c).group(1)), []).append(m)
     if not guides:
         step('올림', ch.send, GUIDE)
     elif guides[0]['content'] != GUIDE:
         step('고침', ch.edit, guides[0]['id'], GUIDE)
     rows = [r for r in rows if r['원본']]
-    by = {r['번호']: r for r in rows}
-    for n, have in cards.items():                            # 없어진 포스터와 겹친 카드
-        for m in have if n not in by else have[1:]:
+    slots = {r['칸'] for r in rows}
+    for slot, have in cards.items():                         # 없어진 포스터와 겹친 카드
+        for m in have if slot not in slots else have[1:]:
             step('지움', ch.delete, m['id'])
     for r in sorted(rows, key=lambda r: r['번호']):
-        m, text = cards.get(r['번호'], [None])[0], card_text(r)
+        m, text = cards.get(r['칸'], [None])[0], card_text(r)
         if m is None:
             step('올림', ch.send, text, card_file(r))
         elif not same_file(m, r):

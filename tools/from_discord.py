@@ -1,6 +1,8 @@
 # 디스코드 채널의 새 글을 읽어 posters/ 와 posters.json 을 고친다 (그 뒤에 build.py 가 완성 그림을 만든다)
 #
-# 글 규칙:   그림 + 제목                  → 빈 번호에 새로 넣음
+# 번호 = 걸린 차례대로 1 부터 빈칸 없이 (common.py 의 renumber). 글에 적는 번호는 모두 이것이고, 그림 파일은 '칸' 으로 찾는다.
+#
+# 글 규칙:   그림 + 제목                  → 맨 뒤 번호로 새로 넣음
 #            그림만                       → 걸지 않고 제목을 물어봄. 답장 (또는 '제목 …') 으로 제목이 오면 그때 넣음
 #            7  또는  7번 새 제목  + 그림  → 7 번을 바꿈 (제목을 안 적으면 옛 제목 그대로)
 #            7번 제목 새 제목             → 제목만 고침
@@ -136,9 +138,9 @@ def download(a, strict=False):
     return ext, data
 
 
-def same_image(data, n):
+def same_image(data, slot):
     """이미 걸려 있는 그림과 같은가 — 디스코드가 겉봉만 바꿔 줄 수 있어 점까지 견준다"""
-    old = files_of(n)
+    old = files_of(slot)
     if len(old) != 1:
         return False
     was = read(os.path.join(POSTERS, old[0]))
@@ -150,13 +152,13 @@ def same_image(data, n):
     return a.size == b.size and a.convert('RGBA').tobytes() == b.convert('RGBA').tobytes()
 
 
-def remove(n, rows):
-    """원본 · 완성 그림 · 월드용 그림을 지우고 목록에서 뺀다 (번호는 다음 새 포스터가 쓴다)"""
-    for d, names in ((POSTERS, files_of(n)), (PAGES, ['%02d.jpg' % n]), (WORLD, ['%02d.txt' % n])):
+def remove(slot, rows):
+    """원본 · 완성 그림 · 월드용 그림을 지우고 목록에서 뺀다 (뒤 번호를 당기는 것은 renumber)"""
+    for d, names in ((POSTERS, files_of(slot)), (PAGES, ['%02d.jpg' % slot]), (WORLD, ['%02d.txt' % slot])):
         for f in names:
             if os.path.exists(os.path.join(d, f)):
                 os.remove(os.path.join(d, f))
-    rows[:] = [r for r in rows if r['번호'] != n]
+    rows[:] = [r for r in rows if r['칸'] != slot]
 
 
 def command(line, images, rows, say):
@@ -183,14 +185,14 @@ def command(line, images, rows, say):
     if not ok_number(n):
         say(False, '번호는 %d ~ %d 만 쓸 수 있어요.' % (FIRST, LAST))
     elif n not in by:
-        print('%02d 번은 비어 있어 건너뜀' % n)
-        say(False, '%d번은 비어 있어요.' % n)
+        print('%02d 번은 없어 건너뜀' % n)
+        say(False, '%d번은 없어요. 지금 %d번까지 걸려 있어요. 번호는 맨 아래 목록을 봐 주세요.' % (n, last_of(rows)))
     elif title:
         name = tidy_name(title.group(1))
         if name:
-            by[n]['이름'] = name
+            was, by[n]['이름'] = by[n]['이름'], name
             print('%02d 번 제목 고침' % n)
-            say(True, '%d번 제목을 고쳤어요 → **%s**' % (n, name))
+            say(True, '%d번 제목을 고쳤어요: %s → **%s**' % (n, was or '(제목 없음)', name))      # 옛 제목도 — 번호를 잘못 봤으면 알아채게
         else:
             say(False, '그 제목은 쓸 수 없어요. 글자로 적어 주세요.')
     elif n == WANTED:
@@ -199,34 +201,41 @@ def command(line, images, rows, say):
     else:
         by[n]['켬'] = rest == '켬'
         print('%02d 번 %s' % (n, rest))
-        say(True, '%d번을 %s.' % (n, '다시 걸었어요' if rest == '켬' else '내렸어요'), True)
+        say(True, '%d번%s 포스터를 %s.' % (n, bold(by[n]['이름']), '다시 걸었어요' if rest == '켬' else '내렸어요'), True)
     return True
 
 
+def last_of(rows):
+    return max([r['번호'] for r in rows if r['번호'] != WANTED], default=0)
+
+
+def bold(name):
+    return ' **%s**' % name if name else ''
+
+
 def hang(ext, data, n, name, off, rows, say):
-    """받은 그림 한 장을 n 번에 (None 이면 빈 번호에) 건다 → 걸린 번호. 빈 번호가 없으면 None"""
-    k, twin = n, None
-    if k is None:                                        # 이미 걸려 있는 그림을 또 올렸으면 두 장으로 늘리지 않는다
-        k = twin = next((r['번호'] for r in rows if same_image(data, r['번호'])), None)
-    if k is None:
-        k = next((i for i in range(FIRST, LAST + 1) if i not in {r['번호'] for r in rows} and not files_of(i)), None)
-        if k is None:
-            warn('빈 번호가 없어 새 포스터를 못 넣음')
-            say(False, '빈 번호가 없어요. 하나를 지우거나 (월드 주인이 봇 DM 에서 `/제거`), 바꿀 번호를 앞에 적어 다시 올려 주세요.')
-            return None
-    row = {r['번호']: r for r in rows}.get(k)
-    fresh, same = row is None, row is not None and (twin is not None or same_image(data, k))
+    """받은 그림 한 장을 n 번에 건다. None 이거나 없는 번호면 맨 뒤 번호로 새로 건다 → 걸린 번호. 자리가 없으면 None"""
+    row = {r['번호']: r for r in rows}.get(n)
+    twin = None if row else next((r for r in rows if same_image(data, r['칸'])), None)      # 이미 걸려 있는 그림을 또 올렸으면 두 장으로 늘리지 않는다
+    row = row or twin
+    fresh, same = row is None, row is not None and (twin is not None or same_image(data, row['칸']))
     if fresh:
-        row = {'번호': k, '이름': '', '켬': True, '원본': ''}
+        slot = next((i for i in range(FIRST, LAST + 1) if i not in {r['칸'] for r in rows} and not files_of(i)), None)
+        if slot is None:
+            warn('자리가 없어 새 포스터를 못 넣음')
+            say(False, '%d장이 다 차서 못 걸었어요. 하나를 지우거나 (월드 주인이 봇 DM 에서 `/제거`), 바꿀 번호를 앞에 적어 다시 올려 주세요.' % LAST)
+            return None
+        row = {'번호': 0, '이름': '', '켬': True, '원본': '', '칸': slot}
         add_poster(rows, row)
+    k = row['번호']
     renamed = bool(name) and name != row['이름']
     if name:
         row['이름'] = name
     back = same and not row['켬'] and not off
-    label = ' **%s**' % row['이름'] if row['이름'] else ''
+    label = bold(row['이름'])
     if fresh:
         print('%02d 번에 새로 넣음' % k)
-        say(True, '%d번에%s 포스터를 새로 걸었어요.' % (k, label), True)
+        say(True, '%d번에%s 포스터를 새로 걸었어요.%s' % (k, label, ' (%d번은 아직 없는 번호라 맨 뒤에 걸었어요)' % n if n not in (None, k) else ''), True)
     elif same:
         print('%02d 번 그림은 그대로' % k)
         more = ' 제목만 고쳤어요 →%s' % label if renamed else ''
@@ -235,13 +244,13 @@ def hang(ext, data, n, name, off, rows, say):
         print('%02d 번 그림 바꿈' % k)
         say(True, '%d번%s 그림을 바꿨어요.%s' % (k, label, '' if row['이름'] else ' 제목이 비어 있으니 `%d번 제목 …` 이라고 적어 주세요.' % k), True)
     if not same:                                         # 같은 그림이면 완성 그림도 다시 만들지 않는다
-        file = '%02d.%s' % (k, ext)
-        for f in files_of(k):
+        file = '%02d.%s' % (row['칸'], ext)
+        for f in files_of(row['칸']):
             if f != file:
                 os.remove(os.path.join(POSTERS, f))
         write(os.path.join(POSTERS, file), data)
         row['원본'] = file
-    row['켬'] = not off or k == WANTED
+    row['켬'] = not off or row['칸'] == WANTED
     return k
 
 
@@ -335,13 +344,13 @@ def handle(m, rows, say, waiting):
 
 
 def hang_application(m, title, rows):
-    """승인된 신청 하나를 건다. 바깥에서 온 글이므로 제목에 '7번' 이 있어도 번호로 보지 않고 늘 빈 번호에 건다 (걸려 있는 포스터는 안 건드림)"""
+    """승인된 신청 하나를 건다. 바깥에서 온 글이므로 제목에 '7번' 이 있어도 번호로 보지 않고 늘 맨 뒤에 새로 건다 (걸려 있는 포스터는 안 건드림)"""
     images, name = images_of(m), tidy_name(title)
     if not images or not name:
         return None, '그림이나 제목이 없음', False
     try:
         ext, data = download(images[0], strict=True)
-        twin = next((r for r in rows if same_image(data, r['번호'])), None)
+        twin = next((r for r in rows if same_image(data, r['칸'])), None)
     except BadImage as e:
         return None, str(e), False
     except TryLater:
@@ -354,7 +363,7 @@ def hang_application(m, title, rows):
             return twin['번호'], '', False
         return None, '%d번에 이미 걸려 있는 그림' % twin['번호'], False
     n = hang(ext, data, None, name, False, rows, lambda *a: None)
-    return (n, '', False) if n is not None else (None, '빈 번호가 없어 아직 못 걸었어요. 하나를 지운 뒤 (월드 주인이 봇 DM 에서 `/제거`) 다시 승인해 주세요.', True)
+    return (n, '', False) if n is not None else (None, '%d장이 다 차서 아직 못 걸었어요. 하나를 지운 뒤 (월드 주인이 봇 DM 에서 `/제거`) 다시 승인해 주세요.' % LAST, True)
 
 
 def main():
@@ -436,10 +445,17 @@ def main():
             except Exception as e:
                 broken(m['id'], e, mark, was)
         last = m['id']
+    slots = {r['번호']: r['칸'] for r in rows}
     try:                                                     # 신청 버튼을 끈 뒤에도 남아 있던 신청은 끝까지 처리한다
         applications.hang_approved(ch, rows, lambda m, title: hang_application(m, title, rows), remove)
     except OSError:
         warn('승인된 신청을 읽다 끊김 — 다음 번에 다시')
+    now = {r['칸']: r['번호'] for r in rows}
+    for a in answers:                                        # 같은 때에 앞의 포스터가 지워졌으면 답에 적은 번호가 옛 것이 된다
+        m = re.match(r'(\d{1,2})번', a['말'])
+        n = now.get(slots.get(int(m.group(1)))) if m and a['됨'] is not False else None
+        if n and n != int(m.group(1)):
+            a['말'] += ' (앞의 포스터가 지워져서 지금은 %d번이에요.)' % n
     save_posters(rows)
     state = {'마지막 글': last}
     if waiting.ids:
