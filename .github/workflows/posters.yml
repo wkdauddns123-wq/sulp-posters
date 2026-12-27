@@ -63,6 +63,13 @@ jobs:
           fi
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
+      - name: 디스코드에 답 달기
+        continue-on-error: true
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+        run: '"$RUNNER_TEMP/venv/bin/python" tools/answer.py'
+
       - name: 내보낼 것 모으기
         if: github.event_name != 'schedule' || steps.commit.outputs.changed == 'true'
         run: '"$RUNNER_TEMP/venv/bin/python" tools/build.py --site'
