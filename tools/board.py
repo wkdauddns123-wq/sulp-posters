@@ -49,7 +49,8 @@ GUIDE = GUIDE_HEAD + """
 • 한 글에 포스터 하나씩 · 번호는 %d ~ %d
 • 세로로 긴 그림이 꼭 맞아요 (1024 × 1696 추천) · PNG · JPG · WebP · 20 MB 아래
 • QR 은 가로의 1/5 보다 크게
-• 봇은 늘 켜져 있지 않고 가끔 깨어나 읽어 가요 (오프라인으로 보이는 게 정상). 읽으면 답을 달아요
+• 봇이 2 ~ 3분마다 읽어 가고, 읽으면 답을 달아요 (오프라인으로 보이는 게 정상). 급하면 맨 아래 목록의 **지금 반영하기**
+• 다른 주최자의 신청은 **승인 · 거절** 단추가 붙은 글로 여기에 와요. 승인하면 빈 번호에 걸려요
 • 올린 그림과 제목은 누구나 볼 수 있는 곳에 공개돼요. 주인에게 허락받은 포스터만 올려 주세요
 
 아래에 포스터가 번호와 제목별로 있고, 맨 아래 목록이 늘 지금 모습이에요.""" % (FIRST, LAST)
@@ -168,6 +169,10 @@ def main():
     if applications.on():
         try:
             panel(from_env('DISCORD_APPLY_CHANNEL_ID'))
+            if os.environ['DISCORD_APPLY_CHANNEL_ID'].strip() != os.environ.get('DISCORD_CHANNEL_ID', '').strip():
+                for m in ch.mine():                          # 시험하느라 스태프 채널에 띄웠던 버튼은 치운다
+                    if applications.has_button(m, 'apply'):
+                        ch.delete(m['id'])
         except urllib.error.HTTPError as e:
             warn('신청 버튼을 못 띄움 (%d) — 봇이 그 서버에 있고, 그 채널의 채널 보기 · 메시지 보내기 · 메시지 기록 보기 권한이 있는지 봐 주세요' % e.code)
         except OSError:

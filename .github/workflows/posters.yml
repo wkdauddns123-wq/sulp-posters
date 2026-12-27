@@ -17,7 +17,7 @@ on:
       - 'tools/**'
       - '.github/workflows/posters.yml'
   schedule:
-    - cron: '4,19,34,49 * * * *'  # 15 분마다 (정각은 깃허브가 붐빔 · 바쁘면 한두 번 건너뛰므로 넉넉히)
+    - cron: '4,19,34,49 * * * *'  # 덤 — 평소에는 worker/ 가 2 분마다 살펴 깨운다 (깃허브 시간표는 안 도는 날이 많음)
 
 permissions: {}
 
