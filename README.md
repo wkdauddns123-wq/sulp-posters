@@ -49,7 +49,7 @@ VRChat 월드 SULP 의 런던 광장에서 흐르는 포스터 판의 그림을 
 <summary>켜는 법</summary>
 
 1. 포스터만 올리는 **새 채널**을 만듭니다 (처음 켤 때 채널의 첫 글부터 읽습니다).
-2. 디스코드 개발자 창에서 봇의 **Message Content Intent** 를 켜고, 그 채널의 '채널 보기' · '메시지 기록 보기' · '메시지 보내기' (답 달기) 권한을 줍니다.
+2. 디스코드 개발자 창에서 봇의 **Message Content Intent** 를 켜고, 그 채널의 '채널 보기' · '메시지 기록 보기' · '메시지 보내기' · '파일 첨부' 권한을 줍니다 (답을 달고, 처음 한 번 안내와 지금 걸린 포스터를 올립니다).
 3. 이 저장소의 **Settings → Secrets and variables → Actions** 에 셋을 넣습니다.
    - `DISCORD_BOT_TOKEN` : 봇 토큰
    - `DISCORD_CHANNEL_ID` : 채널 번호

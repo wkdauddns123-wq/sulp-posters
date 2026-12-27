@@ -196,7 +196,8 @@ def main():
     if not allowed and not everyone:
         print('디스코드: 바꿀 수 있는 사람이 정해지지 않아 아무것도 안 함 (DISCORD_ALLOWED_USER_IDS)')
         return
-    last = str(json.loads(read(SEEN)).get('마지막 글', '0')) if os.path.exists(SEEN) else '0'
+    state = json.loads(read(SEEN)) if os.path.exists(SEEN) else {}
+    last = str(state.get('마지막 글', '0'))
     first = last == '0'
     try:
         messages = new_messages(token, channel, last)
@@ -226,7 +227,8 @@ def main():
                 break
         last = m['id']
     save_posters(rows)
-    write(SEEN, (json.dumps({'마지막 글': last}, ensure_ascii=False) + '\n').encode())
+    state['마지막 글'] = last
+    write(SEEN, (json.dumps(state, ensure_ascii=False) + '\n').encode())
     if first:                                                # 처음 켠 날엔 이미 걸려 있던 것까지 읽으므로 '그대로' 라는 답은 안 단다
         answers = [a for a in answers if a['됨'] is not None]
     # 답은 바뀐 것이 저장소에 올라간 뒤에 단다 (tools/answer.py)
