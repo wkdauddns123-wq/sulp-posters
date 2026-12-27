@@ -452,7 +452,7 @@ def main():
                 broken(m['id'], e, mark, was)
         last = m['id']
     try:                                                     # 신청 버튼을 끈 뒤에도 남아 있던 신청은 끝까지 처리한다
-        applications.hang_approved(ch, rows, lambda m, title: hang_application(m, title, rows))
+        applications.hang_approved(ch, rows, lambda m, title: hang_application(m, title, rows), remove)
     except OSError:
         warn('승인된 신청을 읽다 끊김 — 다음 번에 다시')
     save_posters(rows)

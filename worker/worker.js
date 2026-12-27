@@ -4,7 +4,9 @@
 //   [승인]  → 신청 글을 '승인함' 으로 바꾸고 깃허브를 깨움 → tools/from_discord.py 가 빈 번호에 걸고 신청자에게 알림
 //   [거절]  → 까닭을 적는 창 → 신청 글을 '거절함' 으로 바꾸고 신청자에게 알림
 //   [지금 반영하기] → 깃허브를 깨움
-//   2 분마다 → 스태프 채널에 새 글이나 승인된 신청이 있으면 깃허브를 깨움 (깃허브 시간표가 안 도는 날에도 저절로 걸리게)
+//   /제거 7번  → 곧바로 답하고 깃허브를 깨움 → tools/from_discord.py 가 지우고 그 답을 '지웠어요' 로 바꿈
+//   /목록      → 누른 사람에게만 목록을 보여 줌
+//   1 분마다 → 스태프 채널에 새 글이나 승인된 신청이 있으면 깃허브를 깨움 (깃허브 시간표가 안 도는 날에도 저절로 걸리게)
 //
 // 따로 저장하는 것은 없다. 신청은 스태프 채널의 글로만 남는다.
 // 비밀 값 (Settings → Variables and Secrets): DISCORD_BOT_TOKEN · GITHUB_TOKEN (이 저장소의 Actions 쓰기만) · STAFF_CHANNEL (채널 번호)
@@ -16,6 +18,7 @@ const API = 'https://discord.com/api/v10';
 const WAITING = '## 📮 포스터 신청';
 const APPROVED = '## ⏳ 승인함 · 곧 걸려요';
 const REJECTED = '## 🚫 거절함';
+const REMOVING = '## 🧹 지우는 중 · 1분쯤 걸려요';
 
 const MAX_BYTES = 10 * 1024 * 1024 - 64 * 1024;               // 봇이 올릴 수 있는 크기가 10 MB
 const MAX_SIDE = 8192;
@@ -196,6 +199,40 @@ async function apply(i, env) {
   }
 }
 
+/** 저장소에 있는 JSON 파일 하나 */
+async function stored(env, path, ms) {
+  const r = await fetch(`https://api.github.com/repos/${REPO}/contents/${path}`, {
+    headers: { Authorization: 'Bearer ' + env.GITHUB_TOKEN, Accept: 'application/vnd.github.raw+json', 'User-Agent': 'sulp-posters' }, signal: AbortSignal.timeout(ms),
+  });
+  if (!r.ok) throw new Error('깃허브 ' + r.status);
+  return r.json();
+}
+const posters = async env => (await stored(env, 'posters.json', 2000))['포스터'];
+const WANTED = 99;                                            // '모집 중' — 지울 수 없음
+const option = i => String(((i.data.options || [])[0] || {}).value || '');
+
+/** 번호를 고르기 쉽게 걸려 있는 포스터를 보여 준다 (글자를 치면 번호나 제목에 그 글자가 든 것만) */
+async function suggest(i, env) {
+  const want = option(i).toLowerCase().replace(/번$/, '').trim();
+  const rows = (await posters(env)).filter(r => r['번호'] !== WANTED && (String(r['번호']).startsWith(want) || r['이름'].toLowerCase().includes(want)));
+  return { type: 8, data: { choices: rows.slice(0, 25).map(r => ({ name: `${r['번호']}번 ${r['이름']}`.slice(0, 100), value: String(r['번호']) })) } };
+}
+
+async function remove(i, env, later) {
+  const n = Number((/^\D*(\d{1,3})\D*$/.exec(option(i)) || [])[1]);
+  if (!n) return whisper('`/제거 7번` 처럼 번호 하나만 적어 주세요.');
+  if (n === WANTED) return whisper('99번 (모집 중) 은 늘 걸려 있어서 지울 수 없어요.');
+  const row = (await posters(env)).find(r => r['번호'] === n);
+  if (!row) return whisper(`${n}번은 이미 비어 있어요.`);
+  later(wake(env).then(why => why && tell(i, 'POST', '', { content: `⚠️ ${why}. 저절로 다시 해 볼게요.`, flags: 64 })));
+  return { type: 4, data: { content: [REMOVING, `**번호** : ${n}`, `**포스터** : ${row['이름'] || '(제목 없음)'}`, `**지운 사람** : <@${person(i).id}>`].join('\n'), allowed_mentions: quiet } };
+}
+
+async function list(env) {
+  const rows = (await posters(env)).sort((a, b) => a['번호'] - b['번호']);
+  return whisper([`**지금 걸린 포스터 ${rows.filter(r => r['켬']).length}장**`, ...rows.map(r => `\`${String(r['번호']).padStart(2, '0')}번\` ${tidy(r['이름'], 60) || '(제목 없음)'}${r['켬'] ? '' : ' (내려 둠)'}`)].join('\n').slice(0, 2000));
+}
+
 /** 신청 글의 지금 모습 (다른 스태프가 먼저 눌렀을 수 있다) */
 const now = (i, env) => discord(env, 'GET', `/channels/${i.channel_id || i.channel.id}/messages/${i.message.id}`, undefined, 2000);      // 3 초 안에 답해야 한다
 const DONE = whisper('이미 처리한 신청이에요.');
@@ -203,7 +240,7 @@ const DONE = whisper('이미 처리한 신청이에요.');
 async function approve(i, env, later) {
   const m = await now(i, env);
   if (!m.content.startsWith(WAITING)) return DONE;
-  // 글부터 바꾼다 — 그 사이 다른 스태프가 거절하지 못하게. 깃허브를 못 깨워도 2 분마다 보는 look() 이 다시 깨운다
+  // 글부터 바꾼다 — 그 사이 다른 스태프가 거절하지 못하게. 깃허브를 못 깨워도 1 분마다 보는 look() 이 다시 깨운다
   later(wake(env).then(why => why && tell(i, 'POST', '', { content: `⚠️ 승인은 됐는데 ${why}. 저절로 다시 해 볼게요. 10분이 지나도 안 걸리면 관리자에게 알려 주세요.`, flags: 64 })));
   return { type: 7, data: { content: restate(m.content, APPROVED, `**승인** : <@${person(i).id}>`), components: [], allowed_mentions: quiet } };
 }
@@ -234,6 +271,12 @@ async function answer(i, env, later) {
   const id = (i.data || {}).custom_id;
   if (i.type === 1) return { type: 1 };
   if (i.type === 3 && id === 'apply') return APPLY;
+  if (i.type === 2 || i.type === 4) {                         // 명령어 · 명령어를 치는 동안
+    const here = String(i.channel_id) === String(env.STAFF_CHANNEL), name = (i.data || {}).name;
+    if (i.type === 4) return here && name === '제거' ? suggest(i, env) : { type: 8, data: { choices: [] } };
+    if (!here) return whisper('스태프 채널에서만 쓸 수 있어요.');
+    return name === '제거' ? remove(i, env, later) : name === '목록' ? list(env) : whisper('모르는 명령어예요.');
+  }
   if (['approve', 'reject', 'refresh'].includes(id) && String(i.channel_id) !== String(env.STAFF_CHANNEL)) return whisper('스태프 채널에서만 누를 수 있어요.');
   if (i.type === 3 && id === 'reject') return i.message.content.startsWith(WAITING) ? REJECT : DONE;
   if (i.type === 3 && id === 'approve') return approve(i, env, later);
@@ -254,18 +297,16 @@ async function answer(i, env, later) {
 /** 스태프 채널에 아직 안 읽은 글이나 승인된 신청이 있으면 깃허브를 깨운다 */
 async function look(env) {
   const [seen, recent] = await Promise.all([
-    fetch(`https://api.github.com/repos/${REPO}/contents/state/discord.json`, {
-      headers: { Authorization: 'Bearer ' + env.GITHUB_TOKEN, Accept: 'application/vnd.github.raw+json', 'User-Agent': 'sulp-posters' }, signal: AbortSignal.timeout(8000),
-    }).then(r => { if (!r.ok) throw new Error('깃허브 ' + r.status); return r.json(); }),
+    stored(env, 'state/discord.json', 8000),
     discord(env, 'GET', `/channels/${env.STAFF_CHANNEL}/messages?limit=100`),
   ]);
   const last = BigInt(seen['마지막 글'] || 0), asked = seen['제목 기다림'] || [];
-  const news = recent.filter(m => m.author.bot ? m.content.startsWith(APPROVED)
+  const news = recent.filter(m => m.author.bot ? m.content.startsWith(APPROVED) || m.content.startsWith(REMOVING)
     : BigInt(m.id) > last || (asked.includes(m.id) && Date.now() - Date.parse(m.edited_timestamp || 0) < 6 * 60000));      // 뒤쪽 = 그림 글을 고쳐 제목을 적음
-  // 깃허브 쪽이 자꾸 실패하는 글이면 2 분마다 깨우지 않고 30 분에 한 번만 다시 해 본다
+  // 깃허브 쪽이 자꾸 실패하는 글이면 1 분마다 깨우지 않고 30 분에 한 번만 다시 해 본다
   const fresh = news.some(m => Date.now() - Date.parse(m.edited_timestamp || m.timestamp) < 20 * 60000);
   const minute = new Date().getUTCMinutes();
-  if (fresh || (news.length && minute % 30 < 2) || minute < 2) await wake(env);      // 한 시간에 한 번은 그냥도 — 내보내기가 실패했던 것이 있으면 다시 나가게
+  if (fresh || (news.length && minute % 30 === 0) || minute === 0) await wake(env);      // 한 시간에 한 번은 그냥도 — 내보내기가 실패했던 것이 있으면 다시 나가게
 }
 
 export default {

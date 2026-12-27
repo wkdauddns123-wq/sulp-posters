@@ -1,4 +1,4 @@
-# 신청 버튼으로 들어와 스태프가 승인한 포스터를 건다 (버튼에 답하는 쪽은 worker/worker.js)
+# 신청 버튼으로 들어와 스태프가 승인한 포스터를 걸고, /제거 명령어로 들어온 것을 지운다 (바로 답하는 쪽은 worker/worker.js)
 #
 # 신청은 스태프 채널에 있는 봇의 글 하나이고, 첫 줄이 지금 상태다 (worker.js 와 같아야 한다).
 #   기다림 → (승인) → 승인함 → 이 파일이 빈 번호에 걸고 → 걸림. 빈 번호가 없으면 다시 기다림으로 돌린다.
@@ -14,8 +14,11 @@ from common import ROOT, read, warn, write
 
 WAITING = '## 📮 포스터 신청'
 APPROVED = '## ⏳ 승인함 · 곧 걸려요'
+REMOVING = '## 🧹 지우는 중'
 DONE = os.path.join(ROOT, '_applied.json')                 # 저장소에는 안 올림
 TITLE = re.compile(r'^\*\*제목\*\* : (.+)$', re.M)
+NUMBER = re.compile(r'^\*\*번호\*\* : (\d{1,2})$', re.M)
+POSTER = re.compile(r'^\*\*포스터\*\* : (.+)$', re.M)
 PERSON = re.compile(r'^\*\*신청한 사람\*\* : <@(\d+)>', re.M)
 BUTTONS = [{'type': 1, 'components': [{'type': 2, 'style': 3, 'label': '승인', 'custom_id': 'approve'},
                                       {'type': 2, 'style': 4, 'label': '거절', 'custom_id': 'reject'}]}]
@@ -32,10 +35,46 @@ def has_button(message, custom_id):
     return any(c.get('custom_id') == custom_id for row in message.get('components') or [] for c in row.get('components') or [])
 
 
-def hang_approved(ch, rows, hang):
-    """승인된 신청을 건다. hang(글, 제목) → (번호, 까닭, 다시 해 볼 만한가) · 지금 못 받으면 None"""
+# 명령어 — 스태프 채널이 있는 서버에만 둔다. 치면 worker.js 가 바로 답한다
+COMMANDS = [
+    {'name': '제거', 'description': '걸려 있는 포스터를 지워요 (월드에서도 사라져요)', 'options': [
+        {'type': 3, 'name': '번호', 'description': '지울 포스터 번호 (예: 7번)', 'required': True, 'autocomplete': True}]},
+    {'name': '목록', 'description': '지금 걸린 포스터를 나에게만 보여 줘요', 'options': []},
+]
+
+
+def commands(ch):
+    """명령어가 없거나 바뀌었으면 디스코드에 올린다"""
+    def core(c):
+        return c['name'], c.get('description'), [(o['type'], o['name'], o.get('description'), o.get('required', False), o.get('autocomplete', False)) for o in c.get('options') or []]
+    path = '/applications/%s/guilds/%s/commands' % (ch.call('GET', '/applications/@me')['id'], ch.call('GET', '/channels/' + ch.channel)['guild_id'])
+    if sorted(map(core, ch.call('GET', path))) != sorted(map(core, COMMANDS)):
+        ch.call('PUT', path, COMMANDS)
+        print('명령어 %d 개를 올림' % len(COMMANDS))
+
+
+def take_down(m, rows, remove):
+    """/제거 하나. 명령어를 친 사이 그 번호가 다른 포스터로 바뀌었으면 안 지운다"""
+    n, name = NUMBER.search(m['content']), POSTER.search(m['content'])
+    if not n or not name:
+        return {'글': m['id'], '지움': '## ⚠️ 지우지 못했어요 (번호를 찾지 못함)'}
+    n = int(n.group(1))
+    row = next((r for r in rows if r['번호'] == n), None)
+    if row and (row['이름'].strip() or '(제목 없음)') != name.group(1).strip():
+        return {'글': m['id'], '지움': '## ⚠️ 지우지 않았어요 (그 사이 %d번이 다른 포스터로 바뀜)' % n}
+    if row:
+        remove(n, rows)
+        print('%02d 번 지움' % n)
+    return {'글': m['id'], '지움': '## ✅ %d번을 지웠어요' % n}
+
+
+def hang_approved(ch, rows, hang, remove):
+    """승인된 신청을 걸고 /제거 를 지운다 (들어온 차례로). hang(글, 제목) → (번호, 까닭, 다시 해 볼 만한가) · 지금 못 받으면 None"""
     done = []
     for m in ch.mine():
+        if m['content'].startswith(REMOVING):
+            done.append(take_down(m, rows, remove))
+            continue
         if not m['content'].startswith(APPROVED):
             continue
         title, who = TITLE.search(m['content']), PERSON.search(m['content'])
@@ -45,7 +84,7 @@ def hang_approved(ch, rows, hang):
         n, why, again = result
         done.append({'글': m['id'], '사람': who.group(1) if who else '', '제목': title.group(1).strip() if title else '', '번호': n, '까닭': why, '다시': again})
     if done:
-        print('승인된 신청 %d 개 · 걸림 %d 개' % (len(done), sum(d['번호'] is not None for d in done)))
+        print('승인된 신청과 지우기 %d 개 · 걸림 %d 개' % (len(done), sum(d.get('번호') is not None for d in done)))
         write(DONE, json.dumps(done, ensure_ascii=False).encode())
 
 
@@ -65,6 +104,9 @@ def finish(ch):
         try:
             m = ch.get(d['글'])
             if m is None:
+                continue
+            if '지움' in d:
+                ch.edit(d['글'], restate(NUMBER.sub('', m['content']), d['지움'], '10분쯤 뒤 월드에 반영돼요.' if '✅' in d['지움'] else ''))
                 continue
             if d['다시']:
                 lines = [l for l in m['content'].split('\n') if not l.startswith('**승인**')]

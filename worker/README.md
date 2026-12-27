@@ -1,7 +1,8 @@
 # 신청 버튼 프로그램
 
 디스코드 버튼은 누른 지 3 초 안에 답해야 해서, 늘 깨어 있는 곳 (클라우드플레어 Workers 무료 판) 에 `worker.js` 하나를 올려 둡니다.
-2 분마다 스태프 채널도 살펴보고, 새 글이나 승인된 신청이 있으면 깃허브 작업을 깨웁니다.
+1 분마다 스태프 채널도 살펴보고, 새 글이나 승인된 신청이 있으면 깃허브 작업을 깨웁니다.
+스태프 채널의 `/제거` · `/목록` 명령어에도 바로 답합니다 (명령어는 `tools/applications.py` 의 `COMMANDS` 를 고치면 깃허브 작업이 디스코드에 올립니다).
 
 ## 켜는 법
 
@@ -10,7 +11,7 @@
    - `DISCORD_BOT_TOKEN` : 봇 토큰 (깃허브에 넣은 것과 같은 것)
    - `GITHUB_TOKEN` : 깃허브 **Fine-grained token**. 저장소는 `sulp-posters` 하나만, 권한은 **Actions: Read and write** 만
    - `STAFF_CHANNEL` : 스태프 채널 번호 (Text)
-3. **Settings → Triggers → Cron Triggers** 에 `*/2 * * * *` 를 더합니다.
+3. **Settings → Triggers → Cron Triggers** 에 `* * * * *` (1 분마다) 를 더합니다.
 4. 디스코드 개발자 창 **General Information → Interactions Endpoint URL** 에 Worker 주소 (`https://….workers.dev`) 를 넣고 저장합니다. 저장되면 주소가 맞게 답한 것입니다.
 5. 신청 버튼을 둘 서버에 봇을 초대하고, 그 채널에 '채널 보기' · '메시지 보내기' · '메시지 기록 보기' 권한을 줍니다.
 6. 이 저장소의 **Settings → Secrets and variables → Actions** 에 `DISCORD_APPLY_CHANNEL_ID` (신청 채널 번호) 를 넣고, **Actions → Run workflow** 를 한 번 누르면 버튼이 뜹니다.
