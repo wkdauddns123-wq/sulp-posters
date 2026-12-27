@@ -4,8 +4,8 @@
 //   [승인]  → 신청 글을 '승인함' 으로 바꾸고 깃허브를 깨움 → tools/from_discord.py 가 빈 번호에 걸고 신청자에게 알림
 //   [거절]  → 까닭을 적는 창 → 신청 글을 '거절함' 으로 바꾸고 신청자에게 알림
 //   [지금 반영하기] → 깃허브를 깨움
-//   /제거 7번  → 곧바로 답하고 깃허브를 깨움 → tools/from_discord.py 가 지우고 그 답을 '지웠어요' 로 바꿈
-//   /목록      → 누른 사람에게만 목록을 보여 줌
+//   /제거      → 봇과의 DM 에서 월드 주인만. 번호를 고르고 [지우기] 를 눌러야 스태프 채널에 '지우는 중' 글이 올라가고, tools/from_discord.py 가 지운 뒤 DM 으로 알림
+//   /목록      → 친 사람에게만 목록을 보여 줌
 //   1 분마다 → 스태프 채널에 새 글이나 승인된 신청이 있으면 깃허브를 깨움 (깃허브 시간표가 안 도는 날에도 저절로 걸리게)
 //
 // 따로 저장하는 것은 없다. 신청은 스태프 채널의 글로만 남는다.
@@ -218,14 +218,49 @@ async function suggest(i, env) {
   return { type: 8, data: { choices: rows.slice(0, 25).map(r => ({ name: `${r['번호']}번 ${r['이름']}`.slice(0, 100), value: String(r['번호']) })) } };
 }
 
-async function remove(i, env, later) {
+/** 앱 주인 (봇을 만든 디스코드 계정) 이 봇과의 DM 에서 부른 것인가 — 지우기는 이때만 된다 */
+let boss = '';
+async function master(i, env) {
+  if (i.guild_id || !i.user) return false;
+  if (!boss) boss = (await discord(env, 'GET', '/applications/@me', undefined, 2000)).owner.id;
+  return i.user.id === boss;
+}
+const NOT_HERE = whisper('지우기는 월드 주인만, 봇과의 DM 에서 할 수 있어요.');
+
+/** /제거 → 정말 지울지 묻는다 */
+async function remove(i, env) {
   const n = Number((/^\D*(\d{1,3})\D*$/.exec(option(i)) || [])[1]);
   if (!n) return whisper('`/제거 7번` 처럼 번호 하나만 적어 주세요.');
   if (n === WANTED) return whisper('99번 (모집 중) 은 늘 걸려 있어서 지울 수 없어요.');
   const row = (await posters(env)).find(r => r['번호'] === n);
   if (!row) return whisper(`${n}번은 이미 비어 있어요.`);
-  later(wake(env).then(why => why && tell(i, 'POST', '', { content: `⚠️ ${why}. 저절로 다시 해 볼게요.`, flags: 64 })));
-  return { type: 4, data: { content: [REMOVING, `**번호** : ${n}`, `**포스터** : ${row['이름'] || '(제목 없음)'}`, `**지운 사람** : <@${person(i).id}>`].join('\n'), allowed_mentions: quiet } };
+  return {
+    type: 4,
+    data: {
+      content: `**${n}번** ${tidy(row['이름'], 60) || '(제목 없음)'}\n이 포스터를 지울까요? 월드에서도 사라져요.`, allowed_mentions: quiet,
+      components: [{ type: 1, components: [{ type: 2, style: 4, label: '지우기', custom_id: 'remove:' + tag(row) }, { type: 2, style: 2, label: '취소', custom_id: 'keep' }] }],
+    },
+  };
+}
+const tag = row => `${row['번호']}:${Array.from(row['이름']).slice(0, 40).join('')}`;      // 묻는 사이 그 번호가 다른 포스터로 바뀌면 달라진다
+
+/** [지우기] → 스태프 채널에 기록을 남기고 깃허브를 깨운다. 실제로 지우는 것은 tools/from_discord.py */
+async function removeNow(i, env, later) {
+  const want = i.data.custom_id.slice('remove:'.length), n = Number(want.split(':')[0]);
+  const row = (await posters(env)).find(r => r['번호'] === n), name = row && (row['이름'] || '(제목 없음)');
+  const say = content => ({ type: 7, data: { content, components: [], allowed_mentions: quiet } });
+  if (!row) return say(`${n}번은 이미 비어 있어요.`);
+  if (tag(row) !== want) return say(`⚠️ 그 사이 ${n}번이 다른 포스터로 바뀌어 지우지 않았어요. \`/제거\` 를 다시 해 주세요.`);
+  later((async () => {
+    try {
+      await discord(env, 'POST', `/channels/${env.STAFF_CHANNEL}/messages`, { content: [REMOVING, `**번호** : ${n}`, `**포스터** : ${name}`, `**지운 사람** : <@${i.user.id}>`].join('\n'), allowed_mentions: quiet });
+    } catch (e) {
+      console.log('지우기를 못 넘김', e.message);
+      return tell(i, 'PATCH', '/messages/@original', { content: `⚠️ 잠시 문제가 생겨 ${n}번을 못 지웠어요. \`/제거\` 를 다시 해 주세요.` });
+    }
+    await wake(env);                                          // 못 깨워도 1 분마다 보는 look() 이 다시 깨운다
+  })());
+  return say(`🧹 **${n}번** ${tidy(name, 60)} 포스터를 지우는 중이에요. 1분쯤 뒤 다 되면 알려 드려요.`);
 }
 
 async function list(env) {
@@ -271,12 +306,13 @@ async function answer(i, env, later) {
   const id = (i.data || {}).custom_id;
   if (i.type === 1) return { type: 1 };
   if (i.type === 3 && id === 'apply') return APPLY;
-  if (i.type === 2 || i.type === 4) {                         // 명령어 · 명령어를 치는 동안
-    const here = String(i.channel_id) === String(env.STAFF_CHANNEL), name = (i.data || {}).name;
-    if (i.type === 4) return here && name === '제거' ? suggest(i, env) : { type: 8, data: { choices: [] } };
-    if (!here) return whisper('스태프 채널에서만 쓸 수 있어요.');
-    return name === '제거' ? remove(i, env, later) : name === '목록' ? list(env) : whisper('모르는 명령어예요.');
+  if (i.type === 4) return await master(i, env) ? suggest(i, env) : { type: 8, data: { choices: [] } };      // /제거 를 치는 동안
+  if (i.type === 2) {
+    if (i.data.name === '목록') return list(env);
+    return i.data.name !== '제거' ? whisper('모르는 명령어예요.') : await master(i, env) ? remove(i, env) : NOT_HERE;
   }
+  if (i.type === 3 && String(id).startsWith('remove:')) return await master(i, env) ? removeNow(i, env, later) : NOT_HERE;
+  if (i.type === 3 && id === 'keep') return { type: 7, data: { content: '지우지 않았어요.', components: [] } };
   if (['approve', 'reject', 'refresh'].includes(id) && String(i.channel_id) !== String(env.STAFF_CHANNEL)) return whisper('스태프 채널에서만 누를 수 있어요.');
   if (i.type === 3 && id === 'reject') return i.message.content.startsWith(WAITING) ? REJECT : DONE;
   if (i.type === 3 && id === 'approve') return approve(i, env, later);

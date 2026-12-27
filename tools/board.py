@@ -42,7 +42,7 @@ GUIDE = GUIDE_HEAD + """
 **새로 걸기** : 그림을 붙이고 글에 제목 적기 → 빈 번호에 걸려요
 **그림 바꾸기** : 그림을 붙이고 `7번` 이라고 적기 (`7번 새 제목` 이면 제목도)
 **제목 고치기** : 그림 없이 `7번 제목 새 제목`
-**지우기** : `/제거` 를 치고 번호 고르기 (바로 답해요)
+**지우기** : 월드 주인만 할 수 있어요 (SULP 포스터 봇과의 DM 에서 `/제거`)
 **잠깐 내리기 / 다시 걸기** : `7 끔` / `7 켬`
 **목록 보기** : `/목록` (나에게만 보여요)
 
@@ -91,7 +91,7 @@ def list_text(rows):
     rows = sorted(rows, key=lambda r: r['번호'])
     free = LAST - FIRST + 1 - sum(r['번호'] != WANTED for r in rows)
     lines = ['`%02d번` %s%s' % (r['번호'], plain(r['이름']), '' if r['켬'] else ' (내려 둠)') for r in rows]
-    foot = '빈 번호 %d개 · 새로 걸기 = 그림 + 제목 · 지우기 = `/제거 7번` · 제목 고치기 = `7번 제목 새 제목`' % free
+    foot = '빈 번호 %d개 · 새로 걸기 = 그림 + 제목 · 제목 고치기 = `7번 제목 새 제목`' % free
     text = '\n'.join(['%s %d장' % (LIST_HEAD, sum(r['켬'] for r in rows))] + lines + ['', foot])
     return text if len(text) <= 2000 else text[:1999] + '…'
 

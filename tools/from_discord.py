@@ -5,7 +5,7 @@
 #            7  또는  7번 새 제목  + 그림  → 7 번을 바꿈 (제목을 안 적으면 옛 제목 그대로)
 #            7번 제목 새 제목             → 제목만 고침
 #            7 끔  /  7 켬                → 내림 / 다시 걸음
-#            /제거 7번                    → 지움
+#            /제거 7번                    → 안 지움. 지우기는 월드 주인이 봇과의 DM 에서만 (worker/worker.js · applications.py)
 #            /목록                        → 목록을 맨 아래에 다시 띄움 (board.py)
 #
 # 환경 변수: DISCORD_BOT_TOKEN · DISCORD_CHANNEL_ID · DISCORD_ALLOWED_USER_IDS (바꿀 수 있는 사람 번호, 쉼표로. '모두' = 그 채널에 쓸 수 있는 사람 모두)
@@ -41,7 +41,8 @@ REMOVE_RE = re.compile(r'^(?:%s\s*(\d{1,3})\s*번?|(\d{1,3})\s*번?\s*%s(?:\s*�
 LIST_RE = re.compile(r'^(?:포스터\s*)?(?:목록|리스트)$')
 TITLE_RE = re.compile(r'^(?:제목|이름)(?:\s*[:：]\s*|\s+)(.+)$')
 CHAT_RE = re.compile(r'^(?:(?:네네?|넵|넹|예|응|앗|아|오|아하|오케이|확인|이거|이게|이렇게|왜|어떻게|어디|언제|혹시|근데|그럼)(?:요|용)?(?:[\s,.!~ㅋㅎㅠㅜ]|$)|감사합|감사해|감사드|고마워|고맙|알겠|죄송|미안|잠시만|잠깐만|확인했|확인해)')
-HOW = '쓸 수 있는 말: `/제거 7번` · `/목록` · `7번 제목 새 제목` · `7 끔` · `7 켬`'
+HOW = '쓸 수 있는 말: `/목록` · `7번 제목 새 제목` · `7 끔` · `7 켬`'
+NO_REMOVE = '지우기는 월드 주인만 할 수 있어요 (SULP 포스터 봇과의 DM 에서 `/제거`). 잠깐 내리려면 `7 끔` 처럼 적어 주세요.'
 ASK = '아직 안 걸었어요. **제목이 필요해요!** 이 글에 **답장으로 제목만** 적어 주시면 걸어 드려요. (예: `겨울 파티`)'
 DAY = 24 * 3600 * 1000
 KEEP_DAYS = 30
@@ -163,21 +164,8 @@ def command(line, images, rows, say):
     slash, line = line.startswith('/'), line.lstrip('/').strip()
     by = {r['번호']: r for r in rows}
     m = REMOVE_RE.match(line)
-    if m:
-        n = int(m.group(1) or m.group(2))
-        if images:
-            say(False, '지우기는 그림 없이 `/제거 %d번` 만 적어 주세요. 이 그림은 걸지 않았어요.' % n)
-        elif n == WANTED:
-            say(False, '99번 (모집 중) 은 늘 걸려 있어서 지울 수 없어요.')
-        elif not ok_number(n):
-            say(False, '번호는 %d ~ %d 만 쓸 수 있어요.' % (FIRST, LAST))
-        elif n not in by:
-            say(False, '%d번은 이미 비어 있어요.' % n)
-        else:
-            name = by[n]['이름']
-            remove(n, rows)
-            print('%02d 번 지움' % n)
-            say(True, '%d번%s 지웠어요.' % (n, ' **%s** 포스터를' % name if name else '을'), True)
+    if m or (slash and re.match(_DEL, line)):
+        say(False, NO_REMOVE + (' 이 그림은 걸지 않았어요.' if images else ''))
         return True
     if LIST_RE.match(line) and not images:
         write(RELIST, b'1')
@@ -185,9 +173,6 @@ def command(line, images, rows, say):
         return True
     if images:
         return False
-    if re.match(_DEL, line) and slash:
-        say(False, '`/제거 7번` 처럼 번호 하나만 적어 주세요.')
-        return True
     n, rest = parse(line)
     title = TITLE_RE.match(rest)
     if n is None or not (rest in ('끔', '켬') or title):
@@ -227,7 +212,7 @@ def hang(ext, data, n, name, off, rows, say):
         k = next((i for i in range(FIRST, LAST + 1) if i not in {r['번호'] for r in rows} and not files_of(i)), None)
         if k is None:
             warn('빈 번호가 없어 새 포스터를 못 넣음')
-            say(False, '빈 번호가 없어요. `/제거 7번` 처럼 하나를 지우거나, 바꿀 번호를 앞에 적어 다시 올려 주세요.')
+            say(False, '빈 번호가 없어요. 하나를 지우거나 (월드 주인이 봇 DM 에서 `/제거`), 바꿀 번호를 앞에 적어 다시 올려 주세요.')
             return None
     row = {r['번호']: r for r in rows}.get(k)
     fresh, same = row is None, row is not None and (twin is not None or same_image(data, k))
@@ -369,7 +354,7 @@ def hang_application(m, title, rows):
             return twin['번호'], '', False
         return None, '%d번에 이미 걸려 있는 그림' % twin['번호'], False
     n = hang(ext, data, None, name, False, rows, lambda *a: None)
-    return (n, '', False) if n is not None else (None, '빈 번호가 없어 아직 못 걸었어요. `/제거 7번` 처럼 하나를 지운 뒤 다시 승인해 주세요.', True)
+    return (n, '', False) if n is not None else (None, '빈 번호가 없어 아직 못 걸었어요. 하나를 지운 뒤 (월드 주인이 봇 DM 에서 `/제거`) 다시 승인해 주세요.', True)
 
 
 def main():
