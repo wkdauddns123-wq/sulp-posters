@@ -160,9 +160,20 @@ def build(redo=()):
                 write(world(n), dxt.encode(im))
             print('%s 번 월드용 만듦' % key)
         if r['켬'] and os.path.exists(path):
-            lines.append('%s|%s' % (key, sha(read(path))[:12]))
+            mark = sha(read(path))[:12]
+            stamp(n, mark)
+            lines.append('%s|%s' % (key, mark))
     write(SOURCES, (json.dumps(dict(sorted(new.items())), indent=2) + '\n').encode())
     write_list(lines)
+
+
+def stamp(n, mark):
+    """월드용 그림 끝에 지문 열두 글자를 붙인다. 깃허브가 옛 그림을 잠깐 더 내줄 때 월드가 알아채고 다시 받게"""
+    data = read(world(n))
+    if not dxt.size_of(len(data)):
+        data = data[:-12]
+    assert dxt.size_of(len(data)), '월드용 그림 크기가 이상함: %d 번 %d' % (n, len(data))
+    write(world(n), data + mark.encode('ascii'))
 
 
 def write_list(lines):
