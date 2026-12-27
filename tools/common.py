@@ -17,6 +17,7 @@ for _s in (sys.stdout, sys.stderr):
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POSTERS = os.path.join(ROOT, 'posters')
 PAGES = os.path.join(ROOT, 'p')
+WORLD = os.path.join(ROOT, 't')          # 월드가 읽는 꼴 (dxt.py)
 STATE = os.path.join(ROOT, 'state')
 JSON = os.path.join(ROOT, 'posters.json')
 LIST = os.path.join(ROOT, 'list.txt')

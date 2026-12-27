@@ -35,7 +35,7 @@ jobs:
       - name: 그림 도구 준비
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet --disable-pip-version-check Pillow==12.3.0
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --disable-pip-version-check Pillow==12.3.0 numpy==2.5.2
 
       - name: 디스코드 새 글 읽기
         env:
@@ -57,7 +57,7 @@ jobs:
       - name: 바뀐 것이 있으면 커밋
         id: commit
         run: |
-          git add -A posters posters.json p list.txt state
+          git add -A posters posters.json p t list.txt state
           # 어디까지 읽었는지 (state/) 만 바뀐 때는 커밋만 하고 내보내지는 않는다
           if git diff --cached --quiet -- posters.json p list.txt; then changed=false; else changed=true; fi
           if git diff --cached --quiet; then

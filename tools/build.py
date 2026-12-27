@@ -1,4 +1,4 @@
-# posters/ + posters.json → p/ (월드가 읽는 완성 그림) + list.txt (월드가 읽는 목록)
+# posters/ + posters.json → p/ (완성 그림) + t/ (월드가 읽는 꼴) + list.txt (월드가 읽는 목록)
 #
 #   python tools/build.py              바뀐 포스터만 다시 만든다
 #   python tools/build.py --redo 7     7 번을 억지로 다시 만든다
@@ -19,7 +19,8 @@ import shutil
 
 from PIL import Image, ImageCms, ImageEnhance, ImageFilter, ImageOps
 
-from common import (BadImage, FILE_RE, LIST, PAGES, POSTERS, ROOT, STATE, WANTED, add_poster, clean, files_of, is_srgb,
+import dxt
+from common import (BadImage, FILE_RE, LIST, PAGES, POSTERS, ROOT, STATE, WANTED, WORLD, add_poster, clean, files_of, is_srgb,
                     load_posters, ok_number, open_checked, read, save_posters, sha, warn, write)
 
 W, H = 640, 1056
@@ -78,6 +79,10 @@ def page(n):
     return os.path.join(PAGES, '%02d.jpg' % n)
 
 
+def world(n):
+    return os.path.join(WORLD, '%02d.txt' % n)
+
+
 def tidy_sources(rows):
     """posters/ 에 새로 올라온 그림을 posters.json 에 맞춘다 (깃허브 웹에서 끌어다 놓은 것)"""
     numbers = set()
@@ -95,8 +100,9 @@ def tidy_sources(rows):
                 warn('99 번 원본이 없음 — 걸려 있던 그림을 그대로 둠')
                 continue
             rows.remove(row)                                 # 원본을 지우면 그 번호를 뺀 것
-            if os.path.exists(page(n)):
-                os.remove(page(n))
+            for f in (page(n), world(n)):
+                if os.path.exists(f):
+                    os.remove(f)
             print('%02d 번 뺌 (원본이 지워짐)' % n)
             continue
         fresh = [f for f in names if not row or f != row['원본']]
@@ -140,6 +146,7 @@ def build(redo=()):
                 try:
                     im = make_board(flat_rgb(open_checked(data)), TALL if r.get('크게') else SIZE)
                     write(path, jpeg(im))
+                    write(world(n), dxt.encode(im))
                     print('%s 번 만듦 (%d × %d)' % (key, *im.size))
                     new[key] = mark
                 except BadImage as e:
@@ -148,6 +155,10 @@ def build(redo=()):
                 new[key] = mark
         if key not in new and key in old:
             new[key] = old[key]
+        if os.path.exists(path) and not os.path.exists(world(n)):
+            with Image.open(path) as im:
+                write(world(n), dxt.encode(im))
+            print('%s 번 월드용 만듦' % key)
         if r['켬'] and os.path.exists(path):
             lines.append('%s|%s' % (key, sha(read(path))[:12]))
     write(SOURCES, (json.dumps(dict(sorted(new.items())), indent=2) + '\n').encode())
@@ -172,12 +183,14 @@ def site():
     out = os.path.join(ROOT, '_site')
     if os.path.exists(out):
         shutil.rmtree(out)
-    os.makedirs(os.path.join(out, 'p'))
+    for d in ('p', 't'):
+        os.makedirs(os.path.join(out, d))
     for f in ('index.html', 'list.txt', 'posters.json', '.nojekyll'):
         shutil.copyfile(os.path.join(ROOT, f), os.path.join(out, f))
     for line in read(LIST).decode().split()[1:]:
-        f = line.split('|')[0] + '.jpg'
-        shutil.copyfile(os.path.join(PAGES, f), os.path.join(out, 'p', f))
+        n = int(line.split('|')[0])
+        shutil.copyfile(page(n), os.path.join(out, 'p', os.path.basename(page(n))))
+        shutil.copyfile(world(n), os.path.join(out, 't', os.path.basename(world(n))))
     print('내보낼 것 모음: 그림 %d 장' % len(os.listdir(os.path.join(out, 'p'))))
 
 
