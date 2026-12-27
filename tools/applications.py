@@ -1,0 +1,89 @@
+# 신청 버튼으로 들어와 스태프가 승인한 포스터를 건다 (버튼에 답하는 쪽은 worker/worker.js)
+#
+# 신청은 스태프 채널에 있는 봇의 글 하나이고, 첫 줄이 지금 상태다 (worker.js 와 같아야 한다).
+#   기다림 → (승인) → 승인함 → 이 파일이 빈 번호에 걸고 → 걸림. 빈 번호가 없으면 다시 기다림으로 돌린다.
+# 글을 고치고 신청자에게 알리는 것은 저장소에 올라간 뒤 (answer.py) — 중간에 끊기면 '승인함' 그대로라 다음 번에 다시 건다.
+# 기록과 저장소에는 신청한 사람 · 제목을 남기지 않는다 (제목은 걸린 뒤 posters.json 에만).
+import json
+import os
+import re
+import time
+import urllib.error
+
+from common import ROOT, read, warn, write
+
+WAITING = '## 📮 포스터 신청'
+APPROVED = '## ⏳ 승인함 · 곧 걸려요'
+DONE = os.path.join(ROOT, '_applied.json')                 # 저장소에는 안 올림
+TITLE = re.compile(r'^\*\*제목\*\* : (.+)$', re.M)
+PERSON = re.compile(r'^\*\*신청한 사람\*\* : <@(\d+)>', re.M)
+BUTTONS = [{'type': 1, 'components': [{'type': 2, 'style': 3, 'label': '승인', 'custom_id': 'approve'},
+                                      {'type': 2, 'style': 4, 'label': '거절', 'custom_id': 'reject'}]}]
+APPLY_BUTTON = [{'type': 1, 'components': [{'type': 2, 'style': 1, 'label': '포스터 신청 시작하기', 'emoji': {'name': '🖼️'}, 'custom_id': 'apply'}]}]
+REFRESH_BUTTON = [{'type': 1, 'components': [{'type': 2, 'style': 2, 'label': '지금 반영하기', 'emoji': {'name': '🔄'}, 'custom_id': 'refresh'}]}]
+
+
+def on():
+    """신청 버튼을 쓰는가"""
+    return os.environ.get('DISCORD_APPLY_CHANNEL_ID', '').strip().isdigit()
+
+
+def has_button(message, custom_id):
+    return any(c.get('custom_id') == custom_id for row in message.get('components') or [] for c in row.get('components') or [])
+
+
+def hang_approved(ch, rows, hang):
+    """승인된 신청을 건다. hang(글, 제목) → (번호, 까닭, 다시 해 볼 만한가) · 지금 못 받으면 None"""
+    done = []
+    for m in ch.mine():
+        if not m['content'].startswith(APPROVED):
+            continue
+        title, who = TITLE.search(m['content']), PERSON.search(m['content'])
+        result = hang(m, title.group(1).strip()) if title else (None, '제목을 찾지 못함', False)
+        if result is None:
+            continue
+        n, why, again = result
+        done.append({'글': m['id'], '사람': who.group(1) if who else '', '제목': title.group(1).strip() if title else '', '번호': n, '까닭': why, '다시': again})
+    if done:
+        print('승인된 신청 %d 개 · 걸림 %d 개' % (len(done), sum(d['번호'] is not None for d in done)))
+        write(DONE, json.dumps(done, ensure_ascii=False).encode())
+
+
+def restate(content, head, more='', drop='⚠️'):
+    """첫 줄 (상태) 을 바꾸고 옛 알림 줄은 뺀다 (worker.js 의 restate 와 같은 일)"""
+    lines = [head] + [l for l in content.split('\n')[1:] if not l.startswith(drop)] + [more]
+    return '\n'.join(l for l in lines if l)[:2000]
+
+
+def finish(ch):
+    """건 결과를 신청 글에 적고 신청자에게 DM 으로 알린다"""
+    if not os.path.exists(DONE):
+        return
+    done = json.loads(read(DONE))
+    os.remove(DONE)
+    for d in done:
+        try:
+            m = ch.get(d['글'])
+            if m is None:
+                continue
+            if d['다시']:
+                lines = [l for l in m['content'].split('\n') if not l.startswith('**승인**')]
+                ch.edit(d['글'], restate('\n'.join(lines), WAITING, '⚠️ %s' % d['까닭']), components=BUTTONS)
+                continue
+            if d['번호'] is not None:
+                head, dm = '## ✅ %d번에 걸렸어요' % d['번호'], '신청하신 **%s** 포스터가 SULP 런던 광장에 걸렸어요! 🎉 월드에는 10분쯤 뒤부터 보여요.' % d['제목']
+            else:
+                head, dm = '## ⚠️ 걸지 못했어요 (%s)' % d['까닭'], '신청하신 **%s** 포스터를 걸지 못했어요 (%s). 그림을 바꿔 다시 신청해 주세요.' % (d['제목'], d['까닭'])
+            told = ''
+            try:
+                if d['사람']:
+                    ch.dm(d['사람'], dm)
+            except urllib.error.HTTPError as e:
+                told = '(신청한 분이 DM 을 막아 두어 알리지 못했어요)' if e.code == 403 else '(신청한 분에게 알리지 못했어요)'
+            ch.edit(d['글'], restate(m['content'], head, told), components=[])
+        except urllib.error.HTTPError as e:
+            warn('신청 글을 못 고침 (%d)' % e.code)
+        except OSError:
+            warn('신청 글을 못 고침 — 디스코드에 닿지 못함')
+        time.sleep(1)
+    print('신청 결과 알림 %d 개' % len(done))

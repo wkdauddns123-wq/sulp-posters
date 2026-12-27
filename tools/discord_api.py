@@ -73,16 +73,35 @@ class Channel:
                 return None
             raise
 
-    def send(self, text, file=None, reply=None):
+    def mine(self):
+        """이 봇이 쓴 글 (오래된 차례로, 채널의 마지막 2000 글 안에서)"""
+        me, out, before = self.me(), [], {}
+        for _ in range(20):
+            page = self.page(**before)
+            out += [m for m in page if m['author']['id'] == me]
+            if len(page) < 100:
+                break
+            before = {'before': min(page, key=lambda m: int(m['id']))['id']}
+        return sorted(out, key=lambda m: int(m['id']))
+
+    def dm(self, person, text):
+        room = self.call('POST', '/users/@me/channels', {'recipient_id': person})['id']
+        self.call('POST', '/channels/%s/messages' % room, {'content': text, 'allowed_mentions': {'parse': []}})
+
+    def send(self, text, file=None, reply=None, components=None):
         body = {'content': text, 'allowed_mentions': {'parse': [], 'replied_user': False}}
         if reply:
             body['message_reference'] = {'message_id': reply, 'fail_if_not_exists': False}
+        if components:
+            body['components'] = components
         return self.call('POST', '/channels/%s/messages' % self.channel, body, file)
 
-    def edit(self, message, text, file=None):
+    def edit(self, message, text, file=None, components=None):
         body = {'content': text, 'allowed_mentions': {'parse': []}}
         if file:                                             # 옛 그림을 치우고 새 그림 하나만
             body['attachments'] = [{'id': 0, 'filename': file[0]}]
+        if components is not None:                           # 빈 목록 = 단추를 뗀다
+            body['components'] = components
         return self.call('PATCH', '/channels/%s/messages/%s' % (self.channel, message), body, file)
 
     def delete(self, message):
@@ -93,7 +112,7 @@ class Channel:
                 raise
 
 
-def from_env():
+def from_env(name='DISCORD_CHANNEL_ID'):
     """환경 변수에서 채널을 만든다. 안 켜져 있으면 None"""
-    token, channel = os.environ.get('DISCORD_BOT_TOKEN', '').strip(), os.environ.get('DISCORD_CHANNEL_ID', '').strip()
+    token, channel = os.environ.get('DISCORD_BOT_TOKEN', '').strip(), os.environ.get(name, '').strip()
     return Channel(token, channel) if token and channel.isdigit() else None

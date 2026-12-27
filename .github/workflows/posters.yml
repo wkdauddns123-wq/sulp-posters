@@ -2,7 +2,12 @@
 name: 포스터 정리와 내보내기
 
 on:
-  workflow_dispatch:            # Actions 창의 Run workflow 단추
+  workflow_dispatch:            # Actions 창의 Run workflow 단추 · 신청 버튼 프로그램 (worker/)
+    inputs:
+      quiet:
+        description: 바뀐 것이 없으면 내보내지 않기
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -43,6 +48,7 @@ jobs:
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          DISCORD_APPLY_CHANNEL_ID: ${{ secrets.DISCORD_APPLY_CHANNEL_ID }}
           DISCORD_ALLOWED_USER_IDS: ${{ secrets.DISCORD_ALLOWED_USER_IDS }}
         run: '"$RUNNER_TEMP/venv/bin/python" tools/from_discord.py'
 
@@ -70,6 +76,7 @@ jobs:
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          DISCORD_APPLY_CHANNEL_ID: ${{ secrets.DISCORD_APPLY_CHANNEL_ID }}
         run: '"$RUNNER_TEMP/venv/bin/python" tools/answer.py'
 
       - name: 채널의 안내 · 포스터 카드 · 목록을 지금 모습으로
@@ -77,21 +84,22 @@ jobs:
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          DISCORD_APPLY_CHANNEL_ID: ${{ secrets.DISCORD_APPLY_CHANNEL_ID }}
         run: '"$RUNNER_TEMP/venv/bin/python" tools/board.py'
 
       - name: 내보낼 것 모으기
-        if: github.event_name != 'schedule' || steps.commit.outputs.changed == 'true'
+        if: steps.commit.outputs.changed == 'true' || (github.event_name != 'schedule' && !inputs.quiet)
         run: '"$RUNNER_TEMP/venv/bin/python" tools/build.py --site'
 
       - uses: actions/upload-pages-artifact@v4.0.0
-        if: github.event_name != 'schedule' || steps.commit.outputs.changed == 'true'
+        if: steps.commit.outputs.changed == 'true' || (github.event_name != 'schedule' && !inputs.quiet)
         with:
           path: _site
 
   deploy:
     name: 깃허브 페이지로 내보내기
     needs: build
-    if: github.event_name != 'schedule' || needs.build.outputs.changed == 'true'
+    if: needs.build.outputs.changed == 'true' || (github.event_name != 'schedule' && !inputs.quiet)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

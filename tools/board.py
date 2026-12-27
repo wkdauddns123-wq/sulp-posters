@@ -1,7 +1,8 @@
-# 채널을 저장소와 똑같이 맞춘다 — 등록 방법 안내 · 포스터 카드 (번호 + 제목 + 그림) · 번호별 목록
+# 채널을 저장소와 똑같이 맞춘다 — 등록 방법 안내 · 포스터 카드 (번호 + 제목 + 그림) · 번호별 목록 · (다른 채널에) 신청 버튼
 #
 # 안내  : 맨 처음 글. 바뀌면 그 자리에서 고친다.
 # 카드  : 포스터 한 장에 글 하나. 새로 걸리면 올리고, 그림이나 제목이 바뀌면 그 자리에서 고치고, 지워지면 지운다.
+# 신청  : DISCORD_APPLY_CHANNEL_ID 를 넣었을 때만. 그 채널에 [포스터 신청 시작하기] 글 하나를 띄워 둔다 (버튼에 답하는 쪽은 worker/worker.js).
 # 목록  : 채널에 하나만. 바뀌거나 누가 '/목록' 이라고 적으면 옛 것을 지우고 맨 아래에 새로 띄운다.
 #
 # 따로 적어 두는 것 없이 채널에 있는 봇의 글을 보고 견준다 → 중간에 끊겨도 다음 번에 저절로 맞는다.
@@ -14,6 +15,7 @@ import urllib.error
 
 from PIL import Image
 
+import applications
 from common import FIRST, LAST, POSTERS, WANTED, load_posters, open_checked, read, sha, warn
 from discord_api import from_env
 from from_discord import RELIST
@@ -22,6 +24,17 @@ GUIDE_HEAD = '## 📌 월드 포스터 등록 방법'
 LIST_HEAD = '## 📋 지금 걸린 포스터'
 CARD_RE = re.compile(r'^\*\*(\d{1,2})번\*\*')
 MAX_SEND = 8 * 1024 * 1024                                   # 디스코드에 올릴 수 있는 크기가 10 MB 라 넉넉히
+PANEL_HEAD = '## 🖼️ SULP 런던 광장 포스터 신청'
+PANEL = PANEL_HEAD + """
+VRChat 월드 **SULP** 런던 광장의 흐르는 포스터 판에 여러분의 행사 포스터를 걸어 드려요.
+
+**1.** 아래 버튼을 누르고 **행사 이름**과 **포스터 그림**을 넣어 주세요
+**2.** 스태프가 확인해요
+**3.** 승인되면 월드에 걸리고, 결과를 DM 으로 알려 드려요
+
+• 세로로 긴 그림이 꼭 맞아요 (1024 × 1696 추천) · PNG · JPG · WebP · 10 MB 아래
+• QR 은 가로의 1/5 보다 크게
+• 걸린 그림과 제목은 누구나 볼 수 있는 곳에 공개돼요. 직접 만들었거나 허락받은 포스터만 신청해 주세요"""
 GUIDE = GUIDE_HEAD + """
 이 채널에 **그림과 제목을 같이** 올리면 런던 광장 포스터 판에 걸려요. 월드를 다시 올릴 필요가 없어요.
 
@@ -81,18 +94,6 @@ def list_text(rows):
     return text if len(text) <= 2000 else text[:1999] + '…'
 
 
-def my_messages(ch, me):
-    """이 봇이 쓴 글 (오래된 차례로, 채널의 마지막 2000 글 안에서)"""
-    out, before = [], {}
-    for _ in range(20):
-        page = ch.page(**before)
-        out += [m for m in page if m['author']['id'] == me]
-        if len(page) < 100:
-            break
-        before = {'before': min(page, key=lambda m: int(m['id']))['id']}
-    return sorted(out, key=lambda m: int(m['id']))
-
-
 def sync(ch, rows, again=False, rest=1.1):
     did = {'올림': 0, '고침': 0, '지움': 0}
 
@@ -102,7 +103,7 @@ def sync(ch, rows, again=False, rest=1.1):
         time.sleep(rest)
 
     guides, cards, lists = [], {}, []
-    for m in my_messages(ch, ch.me()):
+    for m in ch.mine():
         text = m.get('content', '')
         c = CARD_RE.match(text)
         if text.startswith(GUIDE_HEAD):
@@ -128,12 +129,23 @@ def sync(ch, rows, again=False, rest=1.1):
             step('고침', ch.edit, m['id'], text, card_file(r))
         elif m['content'] != text:
             step('고침', ch.edit, m['id'], text)
-    text = list_text(rows)
-    if again or did['올림'] or len(lists) != 1 or lists[0]['content'] != text:
-        step('올림', ch.send, text)                          # 새 것을 띄운 다음 옛 것을 지운다 — 끊겨도 목록이 사라지지 않게
+    text, button = list_text(rows), applications.REFRESH_BUTTON if applications.on() else None
+    if again or did['올림'] or len(lists) != 1 or lists[0]['content'] != text or applications.has_button(lists[0], 'refresh') != bool(button):
+        step('올림', ch.send, text, components=button)                          # 새 것을 띄운 다음 옛 것을 지운다 — 끊겨도 목록이 사라지지 않게
         for m in lists:
             step('지움', ch.delete, m['id'])
     return did
+
+
+def panel(ch):
+    """신청 버튼 글 하나를 띄워 둔다"""
+    have = [m for m in ch.mine() if applications.has_button(m, 'apply')]
+    if not have:
+        ch.send(PANEL, components=applications.APPLY_BUTTON)
+        print('신청 버튼을 띄움')
+    elif have[-1]['content'] != PANEL:
+        ch.edit(have[-1]['id'], PANEL, components=applications.APPLY_BUTTON)
+        print('신청 버튼 글을 고침')
 
 
 def main():
@@ -153,6 +165,13 @@ def main():
         warn('디스코드에 닿지 못함 — 다음 번에 이어서')
         return
     print('채널 맞춤: ' + ' · '.join('%s %d' % kv for kv in did.items()))
+    if applications.on():
+        try:
+            panel(from_env('DISCORD_APPLY_CHANNEL_ID'))
+        except urllib.error.HTTPError as e:
+            warn('신청 버튼을 못 띄움 (%d) — 봇이 그 서버에 있고, 그 채널의 채널 보기 · 메시지 보내기 · 메시지 기록 보기 권한이 있는지 봐 주세요' % e.code)
+        except OSError:
+            warn('신청 버튼을 못 띄움 — 디스코드에 닿지 못함')
 
 
 if __name__ == '__main__':

@@ -6,6 +6,7 @@ import os
 import time
 import urllib.error
 
+import applications
 from common import read, warn
 from discord_api import from_env
 from from_discord import ANSWERS
@@ -16,6 +17,8 @@ WAIT = ' 10분쯤 뒤 월드에 반영돼요.'
 
 def main():
     ch = from_env()
+    if ch:
+        applications.finish(ch)
     if not ch or not os.path.exists(ANSWERS):
         print('달 답이 없음')
         return

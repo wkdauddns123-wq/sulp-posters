@@ -24,6 +24,7 @@ from PIL import Image
 
 from common import (BadImage, EXT_OF, FIRST, LAST, MAX_BYTES, MAX_SIDE, PAGES, POSTERS, ROOT, STATE, WANTED, WORLD, add_poster, clean,
                     files_of, load_posters, ok_number, open_checked, read, save_posters, warn, write)
+import applications
 from discord_api import fetch, from_env
 
 IMAGE_HOSTS = {'cdn.discordapp.com', 'media.discordapp.net'}
@@ -204,6 +205,48 @@ def command(line, images, rows, say):
     return True
 
 
+def hang(ext, data, n, name, off, rows, say):
+    """받은 그림 한 장을 n 번에 (None 이면 빈 번호에) 건다 → 걸린 번호. 빈 번호가 없으면 None"""
+    k, twin = n, None
+    if k is None:                                        # 이미 걸려 있는 그림을 또 올렸으면 두 장으로 늘리지 않는다
+        k = twin = next((r['번호'] for r in rows if same_image(data, r['번호'])), None)
+    if k is None:
+        k = next((i for i in range(FIRST, LAST + 1) if i not in {r['번호'] for r in rows} and not files_of(i)), None)
+        if k is None:
+            warn('빈 번호가 없어 새 포스터를 못 넣음')
+            say(False, '빈 번호가 없어요. `/제거 7번` 처럼 하나를 지우거나, 바꿀 번호를 앞에 적어 다시 올려 주세요.')
+            return None
+    row = {r['번호']: r for r in rows}.get(k)
+    fresh, same = row is None, row is not None and (twin is not None or same_image(data, k))
+    if fresh:
+        row = {'번호': k, '이름': '', '켬': True, '원본': ''}
+        add_poster(rows, row)
+    renamed = bool(name) and name != row['이름']
+    if name:
+        row['이름'] = name
+    back = same and not row['켬'] and not off
+    label = ' **%s**' % row['이름'] if row['이름'] else ''
+    if fresh:
+        print('%02d 번에 새로 넣음' % k)
+        say(True, '%d번에%s 포스터를 새로 걸었어요.' % (k, label), True)
+    elif same:
+        print('%02d 번 그림은 그대로' % k)
+        more = ' 제목만 고쳤어요 →%s' % label if renamed else ''
+        say(True if renamed or back else None, '%d번에 이미 걸려 있는 그림이에요.%s%s' % (k, more, ' 다시 걸어 두었어요.' if back else ''), back)
+    else:
+        print('%02d 번 그림 바꿈' % k)
+        say(True, '%d번%s 그림을 바꿨어요.%s' % (k, label, '' if row['이름'] else ' 제목이 비어 있으니 `%d번 제목 …` 이라고 적어 주세요.' % k), True)
+    if not same:                                         # 같은 그림이면 완성 그림도 다시 만들지 않는다
+        file = '%02d.%s' % (k, ext)
+        for f in files_of(k):
+            if f != file:
+                os.remove(os.path.join(POSTERS, f))
+        write(os.path.join(POSTERS, file), data)
+        row['원본'] = file
+    row['켬'] = not off or k == WANTED
+    return k
+
+
 def put(message, rows, say, title=''):
     """그림이 붙은 글을 처리한다. title = 나중에 답장으로 받은 제목. 제목이 없어 못 걸었으면 False"""
     images = images_of(message)
@@ -234,43 +277,8 @@ def put(message, rows, say, title=''):
             print('그림을 건너뜀: %s' % e)
             say(False, '그림을 못 읽었어요 (%s).' % e)
     for ext, data in got:
-        k, twin = n, None
-        if k is None:                                        # 이미 걸려 있는 그림을 또 올렸으면 두 장으로 늘리지 않는다
-            k = twin = next((r['번호'] for r in rows if same_image(data, r['번호'])), None)
-        if k is None:
-            k = next((i for i in range(FIRST, LAST + 1) if i not in {r['번호'] for r in rows} and not files_of(i)), None)
-            if k is None:
-                warn('빈 번호가 없어 새 포스터를 못 넣음')
-                say(False, '빈 번호가 없어요. `/제거 7번` 처럼 하나를 지우거나, 바꿀 번호를 앞에 적어 다시 올려 주세요.')
-                return True
-        row = {r['번호']: r for r in rows}.get(k)
-        fresh, same = row is None, row is not None and (twin is not None or same_image(data, k))
-        if fresh:
-            row = {'번호': k, '이름': '', '켬': True, '원본': ''}
-            add_poster(rows, row)
-        renamed = bool(name) and name != row['이름']
-        if name:
-            row['이름'] = name
-        back = same and not row['켬'] and not off
-        label = ' **%s**' % row['이름'] if row['이름'] else ''
-        if fresh:
-            print('%02d 번에 새로 넣음' % k)
-            say(True, '%d번에%s 포스터를 새로 걸었어요.' % (k, label), True)
-        elif same:
-            print('%02d 번 그림은 그대로' % k)
-            more = ' 제목만 고쳤어요 →%s' % label if renamed else ''
-            say(True if renamed or back else None, '%d번에 이미 걸려 있는 그림이에요.%s%s' % (k, more, ' 다시 걸어 두었어요.' if back else ''), back)
-        else:
-            print('%02d 번 그림 바꿈' % k)
-            say(True, '%d번%s 그림을 바꿨어요.%s' % (k, label, '' if row['이름'] else ' 제목이 비어 있으니 `%d번 제목 …` 이라고 적어 주세요.' % k), True)
-        if not same:                                         # 같은 그림이면 완성 그림도 다시 만들지 않는다
-            file = '%02d.%s' % (k, ext)
-            for f in files_of(k):
-                if f != file:
-                    os.remove(os.path.join(POSTERS, f))
-            write(os.path.join(POSTERS, file), data)
-            row['원본'] = file
-        row['켬'] = not off or k == WANTED
+        if hang(ext, data, n, name, off, rows, say) is None:
+            break
     return True
 
 
@@ -326,6 +334,21 @@ def handle(m, rows, say, waiting):
         picture, title = hit
         if picture and put(picture, rows, say, title):
             waiting.ids.remove(picture['id'])
+
+
+def hang_application(m, title, rows):
+    """승인된 신청 하나를 건다. 바깥에서 온 글이므로 제목에 '7번' 이 있어도 번호로 보지 않고 늘 빈 번호에 건다"""
+    images, name = images_of(m), tidy_name(title)
+    if not images or not name:
+        return None, '그림이나 제목이 없음', False
+    try:
+        ext, data = download(images[0])
+    except BadImage as e:
+        return None, str(e), False
+    except TryLater:
+        return None                                          # '승인함' 그대로 두고 다음 번에
+    n = hang(ext, data, None, name, False, rows, lambda *a: None)
+    return (n, '', False) if n is not None else (None, '빈 번호가 없어 아직 못 걸었어요. `/제거 7번` 처럼 하나를 지운 뒤 다시 승인해 주세요.', True)
 
 
 def main():
@@ -395,6 +418,11 @@ def main():
                 del answers[mark:]
                 break
         last = m['id']
+    if applications.on():
+        try:
+            applications.hang_approved(ch, rows, lambda m, title: hang_application(m, title, rows))
+        except OSError:
+            warn('승인된 신청을 읽다 끊김 — 다음 번에 다시')
     save_posters(rows)
     state = {'마지막 글': last}
     if waiting.ids:
