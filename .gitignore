@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.tmp
+_site/
+.venv/
+.env
+Thumbs.db
+desktop.ini
+.DS_Store

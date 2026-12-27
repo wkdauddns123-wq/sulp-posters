@@ -1,0 +1,90 @@
+# 디스코드 새 글 읽기 → 완성 그림과 목록 만들기 → 바뀌었으면 커밋 → 깃허브 페이지로 내보내기
+name: 포스터 정리와 내보내기
+
+on:
+  workflow_dispatch:            # Actions 창의 Run workflow 단추
+  push:
+    branches: [main]
+    paths:
+      - 'posters/**'
+      - 'posters.json'
+      - 'index.html'
+  schedule:
+    - cron: '7,37 * * * *'      # 30 분마다 (정각은 깃허브가 붐벼 7 분 · 37 분)
+
+permissions: {}
+
+concurrency:                    # 두 번이 겹쳐 돌지 않게
+  group: posters
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 포스터 정리
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write           # 정리한 것을 커밋
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v5.0.0
+        with:
+          ref: main             # 기다리는 사이 바뀐 것까지
+
+      - name: 그림 도구 준비
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --disable-pip-version-check Pillow==12.3.0
+
+      - name: 디스코드 새 글 읽기
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          DISCORD_ALLOWED_USER_IDS: ${{ secrets.DISCORD_ALLOWED_USER_IDS }}
+        run: '"$RUNNER_TEMP/venv/bin/python" tools/from_discord.py'
+
+      - name: 완성 그림과 목록 만들기
+        run: '"$RUNNER_TEMP/venv/bin/python" tools/build.py'
+
+      - name: 바뀐 것이 있으면 커밋
+        id: commit
+        run: |
+          git add -A posters posters.json p list.txt state
+          # 어디까지 읽었는지 (state/) 만 바뀐 때는 커밋만 하고 내보내지는 않는다
+          if git diff --cached --quiet -- posters.json p list.txt; then changed=false; else changed=true; fi
+          if git diff --cached --quiet; then
+            echo "바뀐 것 없음"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --quiet -m "포스터 고침"
+            git push --quiet origin HEAD:main
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+      - name: 내보낼 것 모으기
+        if: github.event_name != 'schedule' || steps.commit.outputs.changed == 'true'
+        run: '"$RUNNER_TEMP/venv/bin/python" tools/build.py --site'
+
+      - uses: actions/upload-pages-artifact@v4.0.0
+        if: github.event_name != 'schedule' || steps.commit.outputs.changed == 'true'
+        with:
+          path: _site
+
+  deploy:
+    name: 깃허브 페이지로 내보내기
+    needs: build
+    if: github.event_name != 'schedule' || needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5.0.0
+      - id: deployment
+        uses: actions/deploy-pages@v4.0.5

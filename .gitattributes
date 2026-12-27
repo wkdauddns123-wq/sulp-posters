@@ -1,0 +1,6 @@
+# 줄 끝을 늘 같게 (list.txt 는 월드가 그대로 읽음) · 그림은 손대지 않음
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary

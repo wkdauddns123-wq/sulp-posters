@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SULP 런던 광장 포스터</title>
+<style>
+  body { margin: 0; padding: 24px 16px 48px; background: #14161f; color: #f4ead6; font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  p { margin: 0 0 20px; color: #b9b2a3; font-size: 14px; }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 20px 16px; }
+  figure { margin: 0; }
+  /* 완성 그림은 정사각으로 편 것이라 액자 비율 0.604 로 눌러 보여 준다 */
+  img { display: block; width: 100%; aspect-ratio: 0.604; object-fit: fill; background: #222638; }
+  figcaption { padding-top: 6px; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>SULP 런던 광장 포스터</h1>
+<p id="info">지금 걸려 있는 차례대로 보여 줍니다. 포스터의 권리는 각 주인에게 있습니다.</p>
+<main id="wall"></main>
+<script>
+  const wall = document.getElementById('wall');
+  function hang(key, mark, name) {
+    const box = document.createElement('figure'), img = document.createElement('img'), cap = document.createElement('figcaption');
+    img.loading = 'lazy';
+    img.alt = name || key + '번 포스터';
+    img.src = 'p/' + key + '.jpg' + (mark ? '?' + mark : '');
+    img.onerror = () => box.remove();
+    cap.textContent = key + (name ? ' · ' + name : '');
+    box.append(img, cap);
+    wall.append(box);
+  }
+  async function get(url) {
+    const r = await fetch(url, { cache: 'no-cache' });
+    if (!r.ok) throw new Error(url);
+    return r;
+  }
+  (async () => {
+    try {
+      const lines = (await (await get('list.txt')).text()).trim().split('\n').slice(1);
+      const names = {};
+      try { for (const r of (await (await get('posters.json')).json())['포스터']) names[r['번호']] = r['이름']; } catch (e) { }
+      for (const line of lines) { const [key, mark] = line.split('|'); hang(key, mark, names[+key]); }
+    } catch (e) {
+      // 컴퓨터에서 파일로 바로 열면 목록을 못 읽는다 — 있는 그림을 번호대로
+      for (let n = 1; n <= 30; n++) hang(String(n).padStart(2, '0'));
+      hang('99');
+    }
+  })();
+</script>
+</body>
+</html>
